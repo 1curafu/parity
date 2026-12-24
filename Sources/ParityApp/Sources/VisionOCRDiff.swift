@@ -42,7 +42,7 @@ enum VisionOCRDiff {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["en-US"]
+        request.automaticallyDetectsLanguage = true
         let handler = VNImageRequestHandler(cgImage: prepared, options: [:])
         do {
             try handler.perform([request])

@@ -96,17 +96,35 @@ final class ParityViewModel {
     var ignoreAntialiasing: Bool = false {
         didSet { scheduleDiffAnalysis(debounced: true) }
     }
+    var useCIEDE2000: Bool = false {
+        didSet { scheduleDiffAnalysis(debounced: true) }
+    }
 
     // MARK: - Presets, Design Tokens & Analysis
     var devicePreset: DevicePreset = .desktop1440 {
         didSet {
-            guard oldValue != devicePreset, !CommandLine.arguments.contains("--qa-verify") else { return }
+            guard oldValue != devicePreset, !isRestoringSession, !CommandLine.arguments.contains("--qa-verify") else { return }
             reloadWebSourcesForPresetChange()
+        }
+    }
+    var customViewportWidth: Int = 1280
+    var customViewportHeight: Int = 800
+    var customViewportScale: Double = 2.0
+    var figmaAccessToken: String = UserDefaults.standard.string(forKey: "parity.figmaToken") ?? "" {
+        didSet {
+            if !CommandLine.arguments.contains("--qa-verify") {
+                UserDefaults.standard.set(figmaAccessToken, forKey: "parity.figmaToken")
+            }
         }
     }
     var tokenMap: DesignTokenMap? = nil
     var tokenMapName: String? = nil
-    var emulateReducedMotion: Bool = false
+    var emulateReducedMotion: Bool = false {
+        didSet {
+            guard oldValue != emulateReducedMotion, !isRestoringSession, !CommandLine.arguments.contains("--qa-verify") else { return }
+            reloadWebSourcesForPresetChange()
+        }
+    }
     var webFullPage: Bool = false
     var webDarkMode: Bool? = nil
     var watchLocalFiles: Bool = true
@@ -117,6 +135,7 @@ final class ParityViewModel {
     var isScanningDefects: Bool = false
     var isAutoAligning: Bool = false
     var isExportingMedia: Bool = false
+    private var isRestoringSession: Bool = false
 
     // MARK: - Annotations, Ignore Masks, Caliper Measurements & Checklist
     var annotations: [AnnotationItem] = []
@@ -131,7 +150,9 @@ final class ParityViewModel {
         }
     }
 
-    var ignoreRegions: [IgnoreRegion] = []
+    var ignoreRegions: [IgnoreRegion] = [] {
+        didSet { syncRendererUniforms() }
+    }
     var draftIgnoreRect: NormalizedRect?
     var isMasking: Bool = false {
         didSet {
@@ -202,12 +223,13 @@ final class ParityViewModel {
     var pickingSlot: SourceSlot?
     var preferredPickerTab: Int? = nil
     var availableWindows: [CapturableWindowInfo] = []
+    var windowThumbnails: [CGWindowID: CGImage] = [:]
     var isRefreshingWindows: Bool = false
     var pickerErrorMessage: String? = nil
     var loadingActivity: LoadingActivity?
-    var showLaunchScreen: Bool = true
-    var launchBarsAligned: Bool = false
-    var launchProgress: CGFloat = 0.08
+    var showLaunchScreen: Bool = false
+    var launchBarsAligned: Bool = true
+    var launchProgress: CGFloat = 1.0
     var toastMessage: String?
     var errorMessage: String?
     var recentSessionPaths: [String] = UserDefaults.standard.stringArray(forKey: "parity.recentSessions") ?? []
@@ -561,6 +583,7 @@ final class ParityViewModel {
         renderer.isLightMode = resolvedIsLightMode
         renderer.backdropMode = canvasBackdrop
         renderer.colorBlindMode = colorBlindnessMode
+        renderer.ignoreRegions = ignoreRegions
         renderer.requestRedraw()
     }
 
@@ -952,6 +975,7 @@ final class ParityViewModel {
         let threshold = diffThreshold
         let ignores = ignoreRegions
         let ignoreAA = ignoreAntialiasing
+        let use2000 = useCIEDE2000
         let activeTokenMap = tokenMap
         let frameIdx = timeline.hasFrames ? timeline.currentFrame : nil
         let startRevision = bufferRevision
@@ -966,6 +990,7 @@ final class ParityViewModel {
                     maxClusters: 8,
                     ignoreRegions: ignores,
                     ignoreAntialiasing: ignoreAA,
+                    useCIEDE2000: use2000,
                     tokenMap: activeTokenMap
                 ),
                 frameIndex: frameIdx
@@ -1020,33 +1045,38 @@ final class ParityViewModel {
     }
 
     func autoAlignSpatialOffset() {
+        Task { @MainActor in
+            await autoAlignSpatialOffsetAsync()
+        }
+    }
+
+    func autoAlignSpatialOffsetAsync() async {
         guard let a = bufferA, let b = bufferB, !isAutoAligning else { return }
         isAutoAligning = true
         let currentTransform = transform
         let startRevision = bufferRevision
 
-        Task.detached(priority: .userInitiated) {
-            let result = SpatialAligner.estimateOffset(
+        let result = await Task.detached(priority: .userInitiated) {
+            SpatialAligner.estimateOffset(
                 reference: a,
                 build: b,
                 transform: currentTransform,
                 maxSearchPixels: 48
             )
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.isAutoAligning = false
-                guard self.bufferRevision == startRevision else { return }
-                self.recordUndoState(actionName: "Auto-Align")
-                self.animateCamera(buildOffset: result.offsetPixels, duration: 0.18)
-                self.scheduleDiffAnalysis(overrideBuildOffset: result.offsetPixels)
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                self.showToast(String(
-                    format: "Auto-aligned Build B (%+.0f, %+.0f) px",
-                    result.offsetPixels.x,
-                    result.offsetPixels.y
-                ))
-            }
-        }
+        }.value
+
+        isAutoAligning = false
+        guard bufferRevision == startRevision else { return }
+        recordUndoState(actionName: "Auto-Align")
+        animateCamera(buildOffset: result.offsetPixels, duration: 0.18)
+        transform.buildOffsetPixels = result.offsetPixels
+        scheduleDiffAnalysis(overrideBuildOffset: result.offsetPixels)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        showToast(String(
+            format: "Auto-aligned Build B (%+.0f, %+.0f) px",
+            result.offsetPixels.x,
+            result.offsetPixels.y
+        ))
     }
 
     // MARK: - Built-in Interactive Demo & Guided Tour
@@ -1138,7 +1168,7 @@ final class ParityViewModel {
 
         pushLoading(LoadingActivity(
             title: "Preparing Demo Sequence",
-            subtitle: "36 frames · 960×680 @ 60fps"
+            subtitle: "36 frames · 960×680 · Spring & token diff"
         ))
         defer { popLoading() }
 
@@ -1178,8 +1208,16 @@ final class ParityViewModel {
 
         setStaticBuffer(finalA, for: .reference, reanalyze: false)
         setStaticBuffer(finalB, for: .build, reanalyze: false)
+        if tokenMap == nil {
+            tokenMap = DesignTokenMap.tailwindPreset
+            tokenMapName = "Tailwind Preset"
+        }
         annotations = bundle.suggestedAnnotations
         selectedAnnotationID = annotations.first?.id
+        if !CommandLine.arguments.contains("--qa-verify") {
+            showInspector = true
+            inspectorTab = .issues
+        }
         checklist = [
             ComponentCheckItem(name: "Card Shell & Metrics Row", verdict: .same),
             ComponentCheckItem(name: "Primary CTA Token & Alignment", verdict: .differs, note: "+6px X, +4px Y, wrong fill & radius"),
@@ -1260,10 +1298,106 @@ final class ParityViewModel {
         isRefreshingWindows = true
         defer { isRefreshingWindows = false }
         do {
-            availableWindows = try await captureManager.refreshWindows()
+            let found = try await captureManager.refreshWindows()
+            availableWindows = found
             pickerErrorMessage = nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let thumbs = await self.captureManager.captureThumbnails(for: found)
+                self.windowThumbnails = thumbs
+            }
         } catch {
             pickerErrorMessage = "Screen Recording permission required in System Settings → Privacy & Security → Screen Recording."
+        }
+    }
+
+    func captureBootedSimulator(for slot: SourceSlot) async {
+        stopPlayback()
+        captureManager.stopCapture(slot: slot)
+        watchedModDates.removeValue(forKey: slot)
+        let gen = bumpGeneration(for: slot)
+        clearDemoStaleStateIfNeeded()
+        pickingSlot = nil
+        pickerErrorMessage = nil
+
+        pushLoading(LoadingActivity(
+            title: "Capturing iOS Simulator",
+            subtitle: "Clean screen via xcrun simctl"
+        ))
+        defer { popLoading() }
+
+        do {
+            let buf = try await ScreenCaptureManager.captureBootedSimulator()
+            guard currentGeneration(for: slot) == gen else { return }
+            clearTimelineTrack(for: slot)
+            let desc = SourceDescriptor(
+                slot: slot,
+                kind: .frozenCapture(appName: "iOS Simulator", title: "Booted"),
+                displayName: "iOS Simulator",
+                subtitle: "Clean screen · \(buf.size.formatted)",
+                pixelSize: buf.size
+            )
+            assignDescriptor(desc, for: slot)
+            if slot == .reference {
+                trimPresetA = .none
+                transform.trimA = .zero
+            } else {
+                trimPresetB = .none
+                transform.trimB = .zero
+            }
+            setStaticBuffer(buf, for: slot)
+            showToast("Captured clean iOS Simulator screen (\(buf.size.formatted))")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func loadFigmaFrame(urlString: String, scale: Double = 2.0, for slot: SourceSlot) async {
+        do {
+            let parsed = try FigmaClient.parseURL(urlString)
+            let token = figmaAccessToken
+            guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                let msg = FigmaClient.FigmaError.missingToken.localizedDescription
+                if pickingSlot != nil { pickerErrorMessage = msg } else { errorMessage = msg }
+                return
+            }
+
+            stopPlayback()
+            captureManager.stopCapture(slot: slot)
+            watchedModDates.removeValue(forKey: slot)
+            let gen = bumpGeneration(for: slot)
+            clearDemoStaleStateIfNeeded()
+            pickingSlot = nil
+            pickerErrorMessage = nil
+
+            pushLoading(LoadingActivity(
+                title: "Fetching Figma Frame",
+                subtitle: "node \(parsed.nodeId) · @\(Int(scale))x PNG"
+            ))
+            defer { popLoading() }
+
+            let fetched = try await FigmaClient.fetchFrame(
+                fileKey: parsed.fileKey,
+                nodeId: parsed.nodeId,
+                scale: scale,
+                token: token
+            )
+            guard currentGeneration(for: slot) == gen else { return }
+
+            clearTimelineTrack(for: slot)
+            let desc = SourceDescriptor(
+                slot: slot,
+                kind: .figmaFrame(fileKey: parsed.fileKey, nodeId: parsed.nodeId, scale: scale, url: parsed.canonicalURL),
+                displayName: fetched.label,
+                subtitle: "\(fetched.buffer.size.formatted) · ⌘R to refresh",
+                pixelSize: fetched.buffer.size
+            )
+            assignDescriptor(desc, for: slot)
+            setStaticBuffer(fetched.buffer, for: slot)
+            showToast("Imported \(fetched.label) (\(fetched.buffer.size.formatted))")
+        } catch {
+            let msg = error.localizedDescription
+            if pickingSlot != nil { pickerErrorMessage = msg } else { errorMessage = msg }
         }
     }
 
@@ -1346,6 +1480,9 @@ final class ParityViewModel {
                     url: url,
                     isLocalFile: true,
                     preset: presetToUse,
+                    customLogicalWidth: customViewportWidth,
+                    customLogicalHeight: customViewportHeight,
+                    customScale: customViewportScale,
                     emulateReducedMotion: emulateReducedMotion,
                     darkModeAppearance: webDarkMode,
                     fullPage: webFullPage
@@ -1499,6 +1636,9 @@ final class ParityViewModel {
                 url: url,
                 isLocalFile: false,
                 preset: preset,
+                customLogicalWidth: customViewportWidth,
+                customLogicalHeight: customViewportHeight,
+                customScale: customViewportScale,
                 emulateReducedMotion: emulateReducedMotion,
                 darkModeAppearance: webDarkMode,
                 fullPage: webFullPage
@@ -1539,6 +1679,10 @@ final class ParityViewModel {
                 reloaded = true
             case .imageFile(let path):
                 await loadFile(url: URL(fileURLWithPath: path), for: slot, silent: true)
+                if let e = errorMessage { errors.append(e) }
+                reloaded = true
+            case .figmaFrame(_, _, let scale, let url):
+                await loadFigmaFrame(urlString: url, scale: scale, for: slot)
                 if let e = errorMessage { errors.append(e) }
                 reloaded = true
             default:
@@ -1582,8 +1726,12 @@ final class ParityViewModel {
 
     func loadTokenMapWithPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Load Design Tokens JSON (W3C DTCG, Tailwind, or Flat)"
-        panel.allowedContentTypes = [.json]
+        panel.title = "Load Design Tokens (JSON or CSS custom properties)"
+        var types: [UTType] = [.json]
+        if let css = UTType(filenameExtension: "css") {
+            types.append(css)
+        }
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
@@ -1719,7 +1867,7 @@ final class ParityViewModel {
         }
 
         if query["autoalign"] == "1" || query["autoalign"]?.lowercased() == "true" {
-            autoAlignSpatialOffset()
+            await autoAlignSpatialOffsetAsync()
         }
         if query["autoscan"] == "1" || query["autoscan"]?.lowercased() == "true" {
             autoDetectDefects()
@@ -1952,7 +2100,9 @@ final class ParityViewModel {
         let elapsed = now - recordingStartTime
 
         Task.detached(priority: .utility) {
-            let cpuBuf = ScreenCaptureManager.convertToPixelBuffer(box.pixelBuffer)
+            let rawBuf = ScreenCaptureManager.convertToPixelBuffer(box.pixelBuffer)
+            // Bound live-recording RAM (~250 MB vs 6.2 GB for 150 Retina frames) while keeping sharp detail.
+            let cpuBuf = wasRecording ? rawBuf?.downscaled(maxDimension: 1600) : rawBuf
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if slot == .reference { self.isExtractingLiveA = false } else { self.isExtractingLiveB = false }
@@ -2338,6 +2488,8 @@ final class ParityViewModel {
             timeline: timelineInfo,
             thresholdDeltaE: diffThreshold,
             diffAmplification: diffAmplification,
+            useCIEDE2000: useCIEDE2000,
+            ignoreAntialiasing: ignoreAntialiasing,
             notes: exportNotes
         )
     }
@@ -2606,9 +2758,11 @@ final class ParityViewModel {
                 ))
                 defer { popLoading() }
 
-                // Set preset & reduced motion BEFORE restoring HTML/Web sources.
+                // Set preset & reduced motion BEFORE restoring HTML/Web sources without triggering stale reloads.
+                isRestoringSession = true
                 devicePreset = doc.devicePreset
                 emulateReducedMotion = doc.emulateReducedMotion
+                isRestoringSession = false
 
                 var missingFiles: [String] = []
                 if doc.sourceA.kind.isDemo && doc.sourceB.kind.isDemo {
@@ -2705,7 +2859,12 @@ final class ParityViewModel {
            let src = CGImageSourceCreateWithData(png as CFData, nil),
            let cg = CGImageSourceCreateImageAtIndex(src, 0, nil),
            let buf = PixelBuffer.from(cgImage: cg) {
-            assignDescriptor(desc, for: slot)
+            var restoredDesc = desc
+            // Convert saved liveWindow snapshots to static frozenCapture so no phantom 120Hz LIVE badge spins on restore.
+            if case .liveWindow(_, let appName, let title) = desc.kind {
+                restoredDesc.kind = .frozenCapture(appName: appName, title: title)
+            }
+            assignDescriptor(restoredDesc, for: slot)
             setStaticBuffer(buf, for: slot, reanalyze: false)
             return nil
         }
@@ -2724,6 +2883,9 @@ final class ParityViewModel {
             }
         case .webURL(let url, let preset):
             await loadWebURL(url, for: slot, preset: preset)
+            return nil
+        case .figmaFrame(_, _, let scale, let url):
+            await loadFigmaFrame(urlString: url, scale: scale, for: slot)
             return nil
         default:
             clearSlot(slot)
@@ -2791,6 +2953,8 @@ final class ParityViewModel {
         let currentAnnotations = annotations
         let ignores = ignoreRegions
         let ignoreAA = ignoreAntialiasing
+        let use2000 = useCIEDE2000
+        let activeTokenMap = tokenMap
 
         isAnalyzing = true
         analysisTask = Task.detached(priority: .userInitiated) {
@@ -2806,7 +2970,8 @@ final class ParityViewModel {
                 thresholdDeltaE: threshold,
                 transform: currentTransform,
                 ignoreRegions: ignores,
-                ignoreAntialiasing: ignoreAA
+                ignoreAntialiasing: ignoreAA,
+                useCIEDE2000: use2000
             )
             if Task.isCancelled { return }
 
@@ -2820,7 +2985,10 @@ final class ParityViewModel {
                     rect: item.rect,
                     thresholdDeltaE: threshold,
                     transform: currentTransform,
-                    ignoreRegions: ignores
+                    ignoreRegions: ignores,
+                    ignoreAntialiasing: ignoreAA,
+                    useCIEDE2000: use2000,
+                    tokenMap: activeTokenMap
                 )
                 // Preserve previously computed Vision OCR summary across threshold tweaks
                 m.ocrDiffSummary = item.metrics?.ocrDiffSummary

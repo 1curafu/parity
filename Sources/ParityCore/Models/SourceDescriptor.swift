@@ -53,6 +53,7 @@ public enum SourceKind: Equatable, Hashable, Codable, Sendable {
     case videoFile(path: String)
     case webURL(url: String, preset: DevicePreset)
     case htmlFile(path: String, preset: DevicePreset)
+    case figmaFrame(fileKey: String, nodeId: String, scale: Double, url: String)
     case liveWindow(windowID: UInt32, appName: String, title: String)
 
     public var shortTypeLabel: String {
@@ -65,6 +66,7 @@ public enum SourceKind: Equatable, Hashable, Codable, Sendable {
         case .videoFile: "Video"
         case .webURL: "URL"
         case .htmlFile: "HTML"
+        case .figmaFrame: "Figma"
         case .liveWindow: "Live Window"
         }
     }

@@ -104,7 +104,7 @@ struct ComparisonCanvasView: NSViewRepresentable {
             guard let window = attachedView?.window, window.isKeyWindow, window.sheets.isEmpty else {
                 return false
             }
-            if window.firstResponder is NSTextView || window.firstResponder is NSControl {
+            if window.firstResponder is NSTextView || window.firstResponder is NSTextField || window.firstResponder is NSSearchField {
                 return false
             }
 

@@ -10,6 +10,7 @@ struct MainWorkspaceView: View {
     @State private var isDropTargeted = false
     @State private var dragStartInspectorWidth: CGFloat? = nil
     @State private var isResizingInspector = false
+    @State private var isHoveringResize = false
 
     private var showsMotionBar: Bool {
         viewModel.showMotionBar || viewModel.timeline.hasFrames || viewModel.isRecordingLive
@@ -92,9 +93,17 @@ struct MainWorkspaceView: View {
         .frame(width: 5)
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering {
+            if hovering && !isHoveringResize {
+                isHoveringResize = true
                 NSCursor.resizeLeftRight.push()
-            } else {
+            } else if !hovering && isHoveringResize {
+                isHoveringResize = false
+                NSCursor.pop()
+            }
+        }
+        .onDisappear {
+            if isHoveringResize {
+                isHoveringResize = false
                 NSCursor.pop()
             }
         }
@@ -166,6 +175,8 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.flickerEnabled.toggle()
                     }
+                    .disabled(!viewModel.hasBothSources)
+                    .opacity(viewModel.hasBothSources ? 1 : 0.32)
 
                     toolbarIcon(
                         "magnifyingglass",
@@ -175,6 +186,13 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.loupeEnabled.toggle()
                     }
+                    .disabled(!viewModel.hasAnySource)
+                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
+
+                    Rectangle()
+                        .fill(ParityTheme.hairline)
+                        .frame(width: 0.5, height: 14)
+                        .padding(.horizontal, 2)
 
                     toolbarIcon(
                         "ruler",
@@ -185,6 +203,8 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.isMeasuring.toggle()
                     }
+                    .disabled(!viewModel.hasAnySource)
+                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
 
                     toolbarIcon(
                         "viewfinder",
@@ -195,9 +215,11 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.isAnnotating.toggle()
                     }
+                    .disabled(!viewModel.hasAnySource)
+                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
 
                     toolbarIcon(
-                        "eye.slash",
+                        "rectangle.dashed",
                         active: viewModel.isMasking,
                         activeTint: ParityTheme.textPrimary,
                         badgeCount: viewModel.ignoreRegions.count,
@@ -206,6 +228,13 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.isMasking.toggle()
                     }
+                    .disabled(!viewModel.hasAnySource)
+                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
+
+                    Rectangle()
+                        .fill(ParityTheme.hairline)
+                        .frame(width: 0.5, height: 14)
+                        .padding(.horizontal, 2)
 
                     toolbarIcon(
                         viewModel.isRecordingLive ? "record.circle.fill" : "film",
@@ -216,6 +245,8 @@ struct MainWorkspaceView: View {
                     ) {
                         viewModel.showMotionBar.toggle()
                     }
+                    .disabled(!viewModel.hasAnySource)
+                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
                 }
 
                 Rectangle()
@@ -278,8 +309,8 @@ struct MainWorkspaceView: View {
                     .font(.system(size: 11.5, weight: isLoaded ? .medium : .regular))
                     .foregroundStyle(isLoaded ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(minWidth: 44, maxWidth: 108, alignment: .leading)
+                    .truncationMode(.middle)
+                    .frame(minWidth: 38, maxWidth: 148, alignment: .leading)
 
                 if desc.kind.isLiveStream {
                     HStack(spacing: 3) {
@@ -403,10 +434,10 @@ struct MainWorkspaceView: View {
     }
 
     private var exportSplitPill: some View {
-        ExportSplitPill(viewModel: viewModel, isPrimary: !viewModel.showInspector)
+        ExportSplitPill(viewModel: viewModel, isPrimary: viewModel.hasAnySource && !viewModel.showInspector)
             .fixedSize()
             .disabled(!viewModel.hasAnySource)
-            .opacity(viewModel.hasAnySource ? 1 : 0.35)
+            .opacity(viewModel.hasAnySource ? 1 : 0.42)
             .help("Copy AI Diff Prompt (⌘E) · Dropdown for Bundle, report.html, GIF/MP4 & Session")
     }
 
@@ -446,7 +477,7 @@ struct MainWorkspaceView: View {
                         .padding(.vertical, 1)
                         .background(ParityTheme.primaryActionFill)
                         .clipShape(Capsule())
-                        .offset(x: 2, y: -2)
+                        .offset(x: 1, y: 0)
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
                 }
             }
@@ -1102,8 +1133,12 @@ struct MainWorkspaceView: View {
                             let p1 = viewModel.imageUVToViewportPoint(m.startUV, in: size, sideBySideHalf: half)
                             let p2 = viewModel.imageUVToViewportPoint(m.endUV, in: size, sideBySideHalf: half)
                             let pm = m.pixelMetrics(in: contentSize)
-                            let midY = (p1.y + p2.y) * 0.5
-                            let badgeY = midY < 24 ? midY + 14 : midY - 12
+                            let halfMinX: CGFloat = (half == 1) ? size.width * 0.5 + 36 : 36
+                            let halfMaxX: CGFloat = (half == 0) ? size.width * 0.5 - 36 : size.width - 36
+                            let clampedX = min(max((p1.x + p2.x) * 0.5, halfMinX), max(halfMinX, halfMaxX))
+                            let rawMidY = (p1.y + p2.y) * 0.5
+                            let rawBadgeY = rawMidY < 24 ? rawMidY + 14 : rawMidY - 12
+                            let clampedY = min(max(rawBadgeY, 18), max(18, size.height - 18))
 
                             Text(pm.compactBadge)
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -1112,7 +1147,7 @@ struct MainWorkspaceView: View {
                                 .padding(.vertical, 2.5)
                                 .background(ParityTheme.badgeFill(for: .spacing))
                                 .clipShape(Capsule())
-                                .position(x: (p1.x + p2.x) * 0.5, y: badgeY)
+                                .position(x: clampedX, y: clampedY)
                                 .allowsHitTesting(false)
                         }
                     }

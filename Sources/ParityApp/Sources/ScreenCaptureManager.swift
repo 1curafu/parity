@@ -121,6 +121,73 @@ final class ScreenCaptureManager {
         }
     }
 
+    private nonisolated static func captureSingleThumbnail(windowBox: SendableWindowBox) async -> (CGWindowID, CGImage)? {
+        let w = windowBox.window
+        let filter = SCContentFilter(desktopIndependentWindow: w)
+        let cfg = SCStreamConfiguration()
+        let aspect = max(0.3, min(3.0, w.frame.width / max(1, w.frame.height)))
+        cfg.width = aspect >= 1.0 ? 220 : max(80, Int((140.0 * aspect).rounded()))
+        cfg.height = aspect >= 1.0 ? max(80, Int((220.0 / aspect).rounded())) : 140
+        cfg.ignoreShadowsSingleWindow = true
+        cfg.showsCursor = false
+        cfg.colorSpaceName = CGColorSpace.sRGB
+        if let cg = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
+            return (w.windowID, cg)
+        }
+        return nil
+    }
+
+    /// Captures crisp live preview thumbnails for the Window Picker sheet so users never pick Chrome/Simulator windows blindly.
+    func captureThumbnails(for windows: [CapturableWindowInfo], limit: Int = 14) async -> [CGWindowID: CGImage] {
+        var boxes: [SendableWindowBox] = []
+        for info in windows.prefix(limit) {
+            if let scWin = cachedWindows[info.id] {
+                boxes.append(SendableWindowBox(scWin))
+            }
+        }
+        guard !boxes.isEmpty else { return [:] }
+        return await withTaskGroup(of: (CGWindowID, CGImage)?.self, returning: [CGWindowID: CGImage].self) { group in
+            for box in boxes {
+                group.addTask {
+                    await Self.captureSingleThumbnail(windowBox: box)
+                }
+            }
+            var map: [CGWindowID: CGImage] = [:]
+            for await item in group {
+                if let (id, img) = item {
+                    map[id] = img
+                }
+            }
+            return map
+        }
+    }
+
+    /// Captures a clean, bezel-free PNG straight from the currently booted Xcode iOS Simulator via `xcrun simctl`.
+    nonisolated static func captureBootedSimulator() async throws -> PixelBuffer {
+        try await Task.detached(priority: .userInitiated) {
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("parity-sim-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tmpURL) }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            proc.arguments = ["simctl", "io", "booted", "screenshot", "--type=png", tmpURL.path]
+            let errPipe = Pipe()
+            proc.standardError = errPipe
+            proc.standardOutput = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else {
+                let errStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "No booted iOS Simulator found."
+                throw CaptureError.simulatorFailed(errStr)
+            }
+            guard let buf = PixelBuffer.loadImageFile(at: tmpURL) else {
+                throw CaptureError.simulatorFailed("Could not decode iOS Simulator screenshot.")
+            }
+            return buf
+        }.value
+    }
+
     func startCapture(
         windowID: CGWindowID,
         slot: SourceSlot,
@@ -239,14 +306,22 @@ final class ScreenCaptureManager {
 
     enum CaptureError: LocalizedError {
         case windowUnavailable
+        case simulatorFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .windowUnavailable:
                 return "Selected window is no longer available. Refresh the window list and try again."
+            case .simulatorFailed(let msg):
+                return "iOS Simulator capture failed: \(msg)"
             }
         }
     }
+}
+
+private final class SendableWindowBox: @unchecked Sendable {
+    let window: SCWindow
+    init(_ window: SCWindow) { self.window = window }
 }
 
 private final class LiveWindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -267,6 +342,7 @@ private final class LiveWindowStream: NSObject, SCStreamOutput, SCStreamDelegate
         var configuredWidth: Int = 0
         var configuredHeight: Int = 0
         var isReconfiguring: Bool = false
+        var frameInFlight: Bool = false
     }
     private let stateLock = OSAllocatedUnfairLock(initialState: StreamState())
 
@@ -400,10 +476,19 @@ private final class LiveWindowStream: NSObject, SCStreamOutput, SCStreamDelegate
         }
 
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // Drop-oldest backpressure: never pile up queued CVPixelBuffers on MainActor if UI lags at 120Hz.
+        let acquired = stateLock.withLock { state -> Bool in
+            if state.isStopped || state.frameInFlight { return false }
+            state.frameInFlight = true
+            return true
+        }
+        guard acquired else { return }
+
         let box = SendablePixelBufferBox(pixelBuffer: imageBuffer)
         let callback = onFrame
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.stateLock.withLock { $0.frameInFlight = false } }
             guard !self.stateLock.withLock({ $0.isStopped }) else { return }
             callback(self.targetSlot, box.pixelBuffer)
         }

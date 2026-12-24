@@ -22,11 +22,21 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
         url: URL,
         isLocalFile: Bool,
         preset: DevicePreset,
+        customLogicalWidth: Int? = nil,
+        customLogicalHeight: Int? = nil,
+        customScale: Double? = nil,
         emulateReducedMotion: Bool = false,
         darkModeAppearance: Bool? = nil,
         fullPage: Bool = false
     ) async throws -> PixelBuffer {
         cancel()
+
+        let logicalW = (preset == .custom ? customLogicalWidth : nil) ?? preset.logicalWidth
+        let logicalH = (preset == .custom ? customLogicalHeight : nil) ?? preset.logicalHeight
+        let targetScale = (preset == .custom ? customScale : nil) ?? preset.scaleFactor
+        let clampedW = max(200, min(4096, logicalW))
+        let clampedH = max(200, min(4096, logicalH))
+        let clampedScale = max(1.0, min(3.0, targetScale))
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -62,7 +72,7 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
             config.userContentController.addUserScript(userScript)
         }
 
-        let frame = CGRect(x: 0, y: 0, width: preset.logicalWidth, height: preset.logicalHeight)
+        let frame = CGRect(x: 0, y: 0, width: clampedW, height: clampedH)
         let wv = WKWebView(frame: frame, configuration: config)
         wv.navigationDelegate = self
 
@@ -94,17 +104,22 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
         timeoutTask?.cancel()
         timeoutTask = nil
 
-        // Wait for web fonts & two layout/paint frames instead of a blind arbitrary sleep.
-        _ = try? await wv.evaluateJavaScript("""
-            new Promise(resolve => {
-                const done = () => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
-                if (document.fonts && document.fonts.ready) {
-                    Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 900))]).then(done);
-                } else {
-                    setTimeout(done, 180);
-                }
-            });
-            """)
+        // True Promise await for web fonts + 2x rAF (raced with a 180ms fallback because offscreen unattached WKWebViews throttle rAF).
+        _ = try? await wv.callAsyncJavaScript(
+            """
+            if (document.fonts && document.fonts.ready) {
+                await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 900))]);
+            }
+            await Promise.race([
+                new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))),
+                new Promise(r => setTimeout(r, 180))
+            ]);
+            return true;
+            """,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
 
         var captureSize = frame.size
         if fullPage {
@@ -118,9 +133,10 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
         }
 
         let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetPixelW = Double(clampedW) * clampedScale
         let snapConfig = WKSnapshotConfiguration()
         snapConfig.rect = CGRect(origin: .zero, size: captureSize)
-        snapConfig.snapshotWidth = NSNumber(value: Double(preset.pixelSize.width) / Double(backingScale))
+        snapConfig.snapshotWidth = NSNumber(value: targetPixelW / Double(backingScale))
         snapConfig.afterScreenUpdates = true
 
         let cg: CGImage = try await withCheckedThrowingContinuation { continuation in

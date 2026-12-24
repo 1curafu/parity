@@ -48,7 +48,7 @@ struct WelcomeOverlayView: View {
                         defaultTab: 2, // Opens straight to File tab!
                         badge: "A",
                         title: "Reference Design",
-                        subtitle: "Figma PNG, HTML, or MP4/GIF",
+                        subtitle: "Figma URL, PNG, HTML, or MP4/GIF",
                         symbol: "photo.on.rectangle.angled",
                         accent: ParityTheme.refAccent,
                         primaryLabel: "Choose File (⌘O)",
@@ -90,7 +90,7 @@ struct WelcomeOverlayView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 9.5, weight: .bold))
-                            Text("Launch 120Hz Demo")
+                            Text("Launch Interactive Demo")
                                 .font(.system(size: 12.5, weight: .medium))
                         }
                         .foregroundStyle(ParityTheme.primaryActionInk)
@@ -139,6 +139,10 @@ struct WelcomeOverlayView: View {
                     }
                     .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 8, scaleAmount: 0.968))
                 }
+
+                Text("Drag & drop PNG, HTML, URL, or MP4 onto left (A) or right (B) half anytime")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ParityTheme.textTertiary)
 
                 // Recent .parity sessions quick strip (shown only when user has saved sessions)
                 if !viewModel.recentSessionPaths.isEmpty {

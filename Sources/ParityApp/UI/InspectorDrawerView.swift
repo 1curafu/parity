@@ -663,8 +663,18 @@ struct InspectorDrawerView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                             }
                             if showWCAG, let cA = m.contrastRatioA, let cB = m.contrastRatioB {
-                                let regressed = cB < cA
-                                let wcagTint = (cB < 4.5 && regressed) ? ParityTheme.statusBad : ParityTheme.statusWarn
+                                let wcagFailed = cB < 4.5 && cB < cA
+                                let apcaFailed: Bool = {
+                                    guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return false }
+                                    return abs(lcB) < 60.0 && abs(lcB) < abs(lcA)
+                                }()
+                                let apcaImprovedOrStrong: Bool = {
+                                    guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return false }
+                                    return cB >= 4.5 && abs(lcB) >= max(60.0, abs(lcA))
+                                }()
+                                let wcagTint: Color = wcagFailed
+                                    ? ParityTheme.statusBad
+                                    : (apcaFailed ? ParityTheme.statusWarn : (apcaImprovedOrStrong ? ParityTheme.refAccent : ParityTheme.statusWarn))
                                 let apcaSuffix: String = {
                                     guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
                                     return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
@@ -708,7 +718,7 @@ struct InspectorDrawerView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 11))
                 .foregroundStyle(ParityTheme.textSecondary)
-                .lineLimit(1...4)
+                .lineLimit(1...8)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(ParityTheme.subtleFill)
@@ -821,50 +831,63 @@ struct InspectorDrawerView: View {
     private var tuneContent: some View {
         VStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 12) {
-                sectionTitle("Comparison")
+                sectionTitle(viewModel.flickerEnabled ? "Flicker Comparison" : "Comparison · \(viewModel.mode.title)")
 
-                minimalSlider("Onion Opacity", valueText: "\(Int(viewModel.onionOpacity * 100))%", value: $viewModel.onionOpacity, range: 0...1, defaultValue: 0.5)
+                if viewModel.mode == .onionSkin && !viewModel.flickerEnabled {
+                    minimalSlider("Onion Opacity", valueText: "\(Int(viewModel.onionOpacity * 100))%", value: $viewModel.onionOpacity, range: 0...1, defaultValue: 0.5)
 
-                HStack {
-                    Text("Onion Blend")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ParityTheme.textSecondary)
-                    Spacer()
-                    HStack(spacing: 2) {
-                        ForEach(OnionBlendStyle.allCases, id: \.self) { style in
-                            let active = viewModel.onionStyle == style
-                            Button {
-                                withAnimation(ParityMotion.tab) {
-                                    viewModel.onionStyle = style
-                                }
-                            } label: {
-                                Text(style == .normal ? "Alpha" : "Difference")
-                                    .font(.system(size: 10.5, weight: active ? .medium : .regular))
-                                    .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background {
-                                        if active {
-                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .fill(ParityTheme.activePillBG)
-                                                .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                                                .matchedGeometryEffect(id: "onionBlendPill", in: onionBlendNS)
-                                        }
+                    HStack {
+                        Text("Onion Blend")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                        Spacer()
+                        HStack(spacing: 2) {
+                            ForEach(OnionBlendStyle.allCases, id: \.self) { style in
+                                let active = viewModel.onionStyle == style
+                                Button {
+                                    withAnimation(ParityMotion.tab) {
+                                        viewModel.onionStyle = style
                                     }
+                                } label: {
+                                    Text(style == .normal ? "Alpha" : "Difference")
+                                        .font(.system(size: 10.5, weight: active ? .medium : .regular))
+                                        .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background {
+                                            if active {
+                                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                    .fill(ParityTheme.activePillBG)
+                                                    .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                                    .matchedGeometryEffect(id: "onionBlendPill", in: onionBlendNS)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
                             }
-                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
                         }
+                        .padding(2)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        .animation(ParityMotion.tab, value: viewModel.onionStyle)
                     }
-                    .padding(2)
-                    .background(ParityTheme.subtleFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-                    .animation(ParityMotion.tab, value: viewModel.onionStyle)
+                }
+
+                if viewModel.flickerEnabled {
+                    minimalSlider("Flicker Rate", valueText: String(format: "%.1f Hz", viewModel.flickerHz), value: $viewModel.flickerHz, range: 1.0...10.0, defaultValue: 4.0)
                 }
 
                 minimalSlider("CIE ΔE Threshold", valueText: String(format: "%.1f", viewModel.diffThreshold), value: $viewModel.diffThreshold, range: 0.0...20.0, defaultValue: 2.5)
-                minimalSlider("Heatmap Gain", valueText: String(format: "%.1f×", viewModel.diffAmplification), value: $viewModel.diffAmplification, range: 0.5...8.0, defaultValue: 3.0)
-                minimalSlider("Flicker Rate", valueText: String(format: "%.1f Hz", viewModel.flickerHz), value: $viewModel.flickerHz, range: 1.0...10.0, defaultValue: 4.0)
+                if viewModel.mode == .diffHeatmap {
+                    minimalSlider("Heatmap Gain", valueText: String(format: "%.1f×", viewModel.diffAmplification), value: $viewModel.diffAmplification, range: 0.5...8.0, defaultValue: 3.0)
+                }
+
+                Toggle("Use CIEDE2000 (ΔE₀₀) metric", isOn: $viewModel.useCIEDE2000)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
 
                 Toggle("Ignore 1px antialiasing fringes", isOn: $viewModel.ignoreAntialiasing)
                     .font(.system(size: 11.5))
@@ -967,6 +990,32 @@ struct InspectorDrawerView: View {
                     get: { viewModel.trimPresetB },
                     set: { viewModel.applyTrimPreset($0, to: .build) }
                 ))
+
+                DisclosureGroup {
+                    VStack(spacing: 8) {
+                        trimSlider("B Top", value: Binding(
+                            get: { viewModel.transform.trimB.top },
+                            set: { viewModel.transform.trimB.top = $0; viewModel.syncRendererUniforms(); viewModel.scheduleDiffAnalysis(debounced: true) }
+                        ))
+                        trimSlider("B Bottom", value: Binding(
+                            get: { viewModel.transform.trimB.bottom },
+                            set: { viewModel.transform.trimB.bottom = $0; viewModel.syncRendererUniforms(); viewModel.scheduleDiffAnalysis(debounced: true) }
+                        ))
+                        trimSlider("B Left", value: Binding(
+                            get: { viewModel.transform.trimB.left },
+                            set: { viewModel.transform.trimB.left = $0; viewModel.syncRendererUniforms(); viewModel.scheduleDiffAnalysis(debounced: true) }
+                        ))
+                        trimSlider("B Right", value: Binding(
+                            get: { viewModel.transform.trimB.right },
+                            set: { viewModel.transform.trimB.right = $0; viewModel.syncRendererUniforms(); viewModel.scheduleDiffAnalysis(debounced: true) }
+                        ))
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text("Custom Crop (Build B)")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                }
             }
             .padding(12)
             .background(ParityTheme.elevatedBG)
@@ -1081,9 +1130,9 @@ struct InspectorDrawerView: View {
                     Spacer()
                     Menu {
                         Button("Off") { viewModel.clearTokenMap() }
-                        Button("Tailwind Preset (31 colors)") { viewModel.enableTailwindTokenPreset() }
+                        Button("Tailwind Preset (244 colors)") { viewModel.enableTailwindTokenPreset() }
                         Divider()
-                        Button("Load tokens.json…") { viewModel.loadTokenMapWithPanel() }
+                        Button("Load JSON / CSS Tokens…") { viewModel.loadTokenMapWithPanel() }
                     } label: {
                         HStack(spacing: 4) {
                             Text(viewModel.tokenMapName ?? "Off")
@@ -1110,8 +1159,11 @@ struct InspectorDrawerView: View {
                         .foregroundStyle(ParityTheme.textSecondary)
                     Spacer()
                     Picker("", selection: $viewModel.devicePreset) {
-                        ForEach(DevicePreset.allCases.filter { $0 != .custom }) { preset in
-                            Text("\(preset.title) · \(preset.summary)").tag(preset)
+                        ForEach(DevicePreset.allCases) { preset in
+                            let suffix = preset == .custom
+                                ? "\(viewModel.customViewportWidth)×\(viewModel.customViewportHeight) @\(Int(viewModel.customViewportScale))x"
+                                : preset.summary
+                            Text("\(preset.title) · \(suffix)").tag(preset)
                         }
                     }
                     .labelsHidden()
@@ -1217,6 +1269,16 @@ struct InspectorDrawerView: View {
         .frame(maxWidth: .infinity)
         .background(ParityTheme.subtleFill)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func trimSlider(_ label: String, value: Binding<Double>) -> some View {
+        minimalSlider(
+            label,
+            valueText: String(format: "%.1f%%", value.wrappedValue * 100.0),
+            value: value,
+            range: 0.0...0.35,
+            defaultValue: 0.0
+        )
     }
 
     private func trimRow(_ label: String, selection: Binding<WindowTrimPreset>) -> some View {

@@ -33,7 +33,7 @@ struct ParityGPUUniforms {
     var backdropMode: UInt32
     var colorBlindMode: UInt32
     var backingScale: Float
-    var _pad0: Float = 0
+    var ignoreCount: UInt32 = 0
 }
 
 /// 120Hz Apple Silicon Metal renderer for all Parity comparison modes.
@@ -77,6 +77,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
     var isLightMode: Bool = false
     var backdropMode: CanvasBackdrop = .auto
     var colorBlindMode: ColorBlindnessMode = .none
+    var ignoreRegions: [IgnoreRegion] = []
 
     private var startTime: CFTimeInterval = CACurrentMediaTime()
 
@@ -363,8 +364,19 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             isLightMode: isLightMode ? 1 : 0,
             backdropMode: backdropMode.shaderIndex,
             colorBlindMode: colorBlindMode.shaderIndex,
-            backingScale: max(1.0, backingScale)
+            backingScale: max(1.0, backingScale),
+            ignoreCount: UInt32(min(ignoreRegions.count, 16))
         )
+    }
+
+    private func packedIgnoreRects() -> [SIMD4<Float>] {
+        var rects: [SIMD4<Float>] = ignoreRegions.prefix(16).map { r in
+            SIMD4<Float>(Float(r.rect.x), Float(r.rect.y), Float(r.rect.width), Float(r.rect.height))
+        }
+        if rects.isEmpty {
+            rects.append(SIMD4<Float>(0, 0, 0, 0))
+        }
+        return rects
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -392,8 +404,10 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             flickerShowB: currentFlickerShowB()
         )
 
+        var ignoreRects = packedIgnoreRects()
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
+        encoder.setFragmentBytes(&ignoreRects, length: MemoryLayout<SIMD4<Float>>.stride * ignoreRects.count, index: 1)
         encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
         encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -453,8 +467,10 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             flickerShowB: currentFlickerShowB()
         )
 
+        var ignoreRects = packedIgnoreRects()
         encoder.setRenderPipelineState(offscreenPipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
+        encoder.setFragmentBytes(&ignoreRects, length: MemoryLayout<SIMD4<Float>>.stride * ignoreRects.count, index: 1)
         encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
         encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -501,7 +517,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         uint mode; uint splitHorizontal; uint onionDifference; uint flickerEnabled;
         uint hasTexA; uint hasTexB; float zoom;
         uint isPremultipliedA; uint isPremultipliedB; uint isLightMode;
-        uint backdropMode; uint colorBlindMode; float backingScale; float _pad0;
+        uint backdropMode; uint colorBlindMode; float backingScale; uint ignoreCount;
     };
     vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
         float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
@@ -510,6 +526,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         return o;
     }
     fragment float4 parityFragment(VertexOut in [[stage_in]], constant ParityUniforms &u [[buffer(0)]],
+                                   constant float4 *ignoreRects [[buffer(1)]],
                                    texture2d<float> texA [[texture(0)]], texture2d<float> texB [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 c = (in.uv - u.fittedOrigin) / max(u.fittedSize, float2(1e-5));

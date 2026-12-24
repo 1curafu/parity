@@ -127,11 +127,12 @@ struct PixelLoupeHUD: View {
     }
 
     private func colorReadout(color: RGBAColor) -> some View {
-        HStack(spacing: 4.5) {
+        let swatchStroke = colorScheme == .light ? Color.black.opacity(0.28) : Color.white.opacity(0.24)
+        return HStack(spacing: 4.5) {
             Circle()
                 .fill(ParityTheme.color(for: color))
                 .frame(width: 9, height: 9)
-                .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
+                .overlay(Circle().strokeBorder(swatchStroke, lineWidth: 0.75))
             Text(color.displayHex)
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(ParityTheme.textPrimary)

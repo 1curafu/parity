@@ -133,7 +133,12 @@ enum ParityTheme {
         dark:  (0.376, 0.647, 0.980, 1.0)  // #60A5FA
     )
     static let buildAccent = dynamic(
-        light: (0.706, 0.325, 0.035, 1.0), // #B45309 (WCAG AA 5.0:1 on white)
+        light: (0.706, 0.325, 0.035, 1.0), // #B45309 (WCAG AA 5.0:1 on white for text)
+        dark:  (0.961, 0.620, 0.043, 1.0)  // #F59E0B
+    )
+    /// Vibrant optical amber for non-text brand emblem & progress gradient (stays rich in Light Mode).
+    static let brandAmber = dynamic(
+        light: (0.918, 0.549, 0.024, 1.0), // #EA8C06
         dark:  (0.961, 0.620, 0.043, 1.0)  // #F59E0B
     )
 
@@ -196,7 +201,7 @@ enum ParityTheme {
 
     static var brandGradient: LinearGradient {
         LinearGradient(
-            colors: [refAccent, buildAccent],
+            colors: [refAccent, brandAmber],
             startPoint: .leading,
             endPoint: .trailing
         )
@@ -234,7 +239,7 @@ struct ParityBrandMark: View {
                                 colors: [
                                     ParityTheme.refAccent.opacity(colorScheme == .light ? 0.30 : 0.34),
                                     ParityTheme.strongHairline,
-                                    ParityTheme.buildAccent.opacity(colorScheme == .light ? 0.30 : 0.34)
+                                    ParityTheme.brandAmber.opacity(colorScheme == .light ? 0.34 : 0.34)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -265,7 +270,7 @@ struct ParityBrandMark: View {
                 RoundedRectangle(cornerRadius: barW * 0.34, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [ParityTheme.buildAccent, ParityTheme.buildAccent.opacity(0.78)],
+                            colors: [ParityTheme.brandAmber, ParityTheme.brandAmber.opacity(0.80)],
                             startPoint: .top,
                             endPoint: .bottom
                         )

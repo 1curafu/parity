@@ -35,7 +35,7 @@ struct ParityUniforms {
     uint   backdropMode;       // 144 (0=auto, 1=dark, 2=light, 3=checker)
     uint   colorBlindMode;     // 148 (0=none, 1=protan, 2=deutan, 3=tritan, 4=mono)
     float  backingScale;       // 152 (1.0/2.0/3.0 Retina backing scale)
-    float  _pad0;              // 156
+    uint   ignoreCount;        // 156 (0..16 ignore rects in buffer(1))
 };
 
 vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
@@ -85,13 +85,33 @@ static inline float4 sampleTexStraight(
     if (hasTex == 0 || uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return float4(0.0);
     }
-    float4 c = useNearest ? tex.sample(nearestSampler, uv) : tex.sample(linearSampler, uv);
-    if (isPremul != 0 && c.a > 1e-4 && c.a < 0.9999) {
-        c.rgb = clamp(c.rgb / c.a, 0.0, 1.0);
-    } else if (c.a <= 1e-4) {
-        c.rgb = float3(0.0);
+    if (useNearest || isPremul != 0) {
+        float4 c = useNearest ? tex.sample(nearestSampler, uv) : tex.sample(linearSampler, uv);
+        if (isPremul != 0 && c.a > 1e-4 && c.a < 0.9999) {
+            c.rgb = clamp(c.rgb / c.a, 0.0, 1.0);
+        } else if (c.a <= 1e-4) {
+            c.rgb = float3(0.0);
+        }
+        return c;
     }
-    return c;
+    // Alpha-aware bilinear sampling for straight-RGBA textures eliminates dark halo fringes on transparent PNGs.
+    float2 dims = float2(tex.get_width(), tex.get_height());
+    float2 f = uv * dims - 0.5;
+    int2 p0 = clamp(int2(floor(f)), int2(0), int2(dims) - 1);
+    int2 p1 = min(p0 + 1, int2(dims) - 1);
+    float2 t = clamp(f - float2(p0), 0.0, 1.0);
+    float4 c00 = tex.read(uint2(p0.x, p0.y));
+    float4 c10 = tex.read(uint2(p1.x, p0.y));
+    float4 c01 = tex.read(uint2(p0.x, p1.y));
+    float4 c11 = tex.read(uint2(p1.x, p1.y));
+    float w00 = (1.0 - t.x) * (1.0 - t.y);
+    float w10 = t.x * (1.0 - t.y);
+    float w01 = (1.0 - t.x) * t.y;
+    float w11 = t.x * t.y;
+    float a = c00.a * w00 + c10.a * w10 + c01.a * w01 + c11.a * w11;
+    if (a <= 1e-4) return float4(0.0);
+    float3 premulRGB = c00.rgb * (c00.a * w00) + c10.rgb * (c10.a * w10) + c01.rgb * (c01.a * w01) + c11.rgb * (c11.a * w11);
+    return float4(clamp(premulRGB / a, 0.0, 1.0), a);
 }
 
 static inline float srgbToLinear(float c) {
@@ -179,6 +199,7 @@ static inline float3 applyColorBlindness(float3 rgb, uint mode) {
 fragment float4 parityFragment(
     VertexOut in [[stage_in]],
     constant ParityUniforms &u [[buffer(0)]],
+    constant float4 *ignoreRects [[buffer(1)]],
     texture2d<float> texA [[texture(0)]],
     texture2d<float> texB [[texture(1)]]
 ) {
@@ -273,21 +294,36 @@ fragment float4 parityFragment(
         if (u.hasTexA == 0 || u.hasTexB == 0) {
             finalRGB = (u.hasTexA != 0) ? rgbA : rgbB;
         } else {
-            float dE = cieDeltaE(colA, colB);
             float luma = dot(rgbA, float3(0.299, 0.587, 0.114));
             // Crisp legible underlay in BOTH Dark & Light Mode (never washes dark screenshots into muddy #ADADAD).
             float3 dimmed = u.isLightMode != 0
                 ? float3(0.20 + luma * 0.62)
                 : float3(luma * 0.25, luma * 0.26, luma * 0.28);
 
-            bool isDiff = (u.diffThreshold <= 0.0) ? (dE > 1e-4) : (dE >= u.diffThreshold);
-            if (!isDiff) {
+            bool hasSpatialOffset = (abs(u.buildOffsetNorm.x) > 1e-6 || abs(u.buildOffsetNorm.y) > 1e-6 || abs(u.buildScale - 1.0) > 1e-5);
+            bool inIgnoreMask = false;
+            uint maskCount = min(u.ignoreCount, 16u);
+            for (uint i = 0; i < maskCount; ++i) {
+                float4 r = ignoreRects[i];
+                if (contentUV.x >= r.x && contentUV.x <= (r.x + r.z) && contentUV.y >= r.y && contentUV.y <= (r.y + r.w)) {
+                    inIgnoreMask = true;
+                    break;
+                }
+            }
+
+            if (inIgnoreMask || (hasSpatialOffset && !insideB)) {
                 finalRGB = dimmed;
             } else {
-                float norm = clamp(((dE - u.diffThreshold) / 40.0) * u.diffAmplification, 0.0, 1.0);
-                float3 heat = heatmapRamp(norm);
-                float blend = clamp(0.68 + norm * 0.32, 0.0, 1.0);
-                finalRGB = mix(dimmed, heat, blend);
+                float dE = cieDeltaE(colA, colB);
+                bool isDiff = (u.diffThreshold <= 0.0) ? (dE > 1e-4) : (dE >= u.diffThreshold);
+                if (!isDiff) {
+                    finalRGB = dimmed;
+                } else {
+                    float norm = clamp(((dE - u.diffThreshold) / 40.0) * u.diffAmplification, 0.0, 1.0);
+                    float3 heat = heatmapRamp(norm);
+                    float blend = clamp(0.68 + norm * 0.32, 0.0, 1.0);
+                    finalRGB = mix(dimmed, heat, blend);
+                }
             }
         }
     } else if (u.mode == 3) {

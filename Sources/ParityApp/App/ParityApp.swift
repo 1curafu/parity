@@ -19,7 +19,7 @@ private struct ParityWindowSceneView: View {
 
     var body: some View {
         MainWorkspaceView(viewModel: viewModel)
-            .frame(minWidth: 1080, minHeight: 680)
+            .frame(minWidth: 740, minHeight: 580)
             .preferredColorScheme(viewModel.appearance.colorScheme)
             .focusedSceneValue(\.parityViewModel, viewModel)
             .onAppear {
@@ -118,10 +118,10 @@ struct ParityStudioApp: App {
                 Divider()
 
                 Menu("Design Tokens") {
-                    Button("Load tokens.json (W3C DTCG / Tailwind)…") {
+                    Button("Load tokens.json / globals.css…") {
                         activeVM?.loadTokenMapWithPanel()
                     }
-                    Button("Use Built-In Tailwind Preset") {
+                    Button("Use Built-In Tailwind Preset (244 colors)") {
                         activeVM?.enableTailwindTokenPreset()
                     }
                     if activeVM?.tokenMap != nil {

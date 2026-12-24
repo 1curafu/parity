@@ -38,8 +38,8 @@ Most visual diff tools either run in a slow browser tab, flood CI with subpixel 
 **Parity is a native Swift 6 + Metal studio built for engineers and designers:**
 - **Zero-lag 120Hz Metal GPU viewport** with Split Curtain, Onion-Skin, Light/Dark-calibrated CIE Lab Diff Heatmap, Side-by-Side sync, and Flicker A↔B.
 - **Post-warp shift &amp; color disentanglement** — pure layout offsets (`+6, +4px`) never hallucinate fake color drift.
-- **Design-system &amp; accessibility intelligence** — maps changed pixels to semantic tokens (`sky-400 → blue-600`), measures both **WCAG 2.1** and polarity-aware **APCA W3 (`Lc`)** contrast regressions (`WCAG 5.9:1 AA → 2.5:1 FAIL · Lc -44 → -16`), estimates corner-radius changes (`~14px → ~10px`), and runs offline Apple Vision OCR text diffing.
-- **AI-native, CLI &amp; GitHub Actions ready** — copy structured Markdown fix prompts (`⌘E`), export standalone interactive `report.html` bundles (`⇧⌘E`) with direct pointer-drag scrubbing & Light/Dark toggle, emit `SARIF 2.1.0` / `JUnit XML`, open comparisons straight from terminal (`parity open`), or drop `uses: 1curafu/parity@v1` into GitHub Actions.
+- **Design-system &amp; accessibility intelligence** — ships the full **244-color Tailwind palette** plus **W3C DTCG JSON &amp; CSS custom property (`globals.css` / `oklch()` / `hsl()`)** token parsing, measures both **WCAG 2.1** and polarity-aware **APCA W3 (`Lc`)** contrast regressions, estimates corner-radius changes (`~14px → ~10px`), and runs offline multi-language Apple Vision OCR text diffing.
+- **Native MCP server, Figma import &amp; standalone HTML** — wire `parity mcp` directly into **Claude Code / Cursor** for closed-loop visual fixing, import frames straight from **Figma URLs** or bezel-free **iOS Simulator (`xcrun simctl`)**, export single-file base64 **`report.html`** (with Zoom/Pan &amp; Side-by-Side), or drop `uses: 1curafu/parity@v1` into GitHub Actions.
 - **100% local on Apple Silicon** — zero cloud uploads, zero accounts, zero telemetry.
 
 ---
@@ -59,7 +59,7 @@ Most visual diff tools either run in a slow browser tab, flood CI with subpixel 
 git clone https://github.com/1curafu/parity.git
 cd parity
 
-# 1. Run all 47 unit, APCA, hardening & live Metal GPU tests (94%+ ParityCore coverage)
+# 1. Run all 53 unit, APCA, EXIF, hardening & live Metal GPU tests (94.7% ParityCore coverage)
 swift test
 
 # 2. Build Parity.app (bundles the release 'parity' CLI inside the app)
@@ -85,9 +85,36 @@ swift run parity batch ./baselines ./current \
   --auto-align --tokens ./tokens.json --fail-under 99.0 \
   --format junit --out ./qa-batch
 
+# Compare a Figma PNG directly against localhost or a booted iOS Simulator (bezel-free!)
+parity diff ./figma-card.png http://localhost:3000 --viewport 1440x900 --tokens ./globals.css --auto-align --auto-detect
+parity diff ./figma-mobile.png simulator://booted --tokens tailwind --auto-detect --out ./sim-qa
+
 # Open a local screenshot vs live localhost directly in Parity.app
 parity open ./figma-card.png http://localhost:3000 --mode diff --auto-align --auto-scan --tokens tailwind
 ```
+
+---
+
+## Native MCP Server (`parity mcp`) for Claude Code &amp; Cursor
+
+Let your coding agent close the visual QA loop automatically — no manual Markdown copy-paste. Add `parity mcp` to Claude Code, Cursor, or Antigravity:
+
+```json
+{
+  "mcpServers": {
+    "parity": {
+      "command": "parity",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- **`parity_diff`** — compare local images, `http(s)://` URLs, or `simulator://booted` with CIEDE2000, AA filtering, Tailwind/CSS/JSON design tokens, WCAG + APCA `Lc` contrast, corner radius, and standalone base64 `report.html` export.
+- **`parity_batch`** — run recursive visual regression across screenshot directories.
+- **`parity_capture_simulator`** — capture clean, bezel-free PNGs from the booted Xcode iOS Simulator.
+- **`parity_open`** — launch `Parity.app` directly onto a comparison via `parity://`.
 
 ---
 
@@ -123,9 +150,10 @@ Drop Parity into any macOS CI workflow with the built-in composite action ([acti
 
 ### Precision Inspection &amp; Automatic Analysis
 - **Auto-Scan Defects (`⇧⌘A`)** — multi-threaded connected-component clustering over CIE Lab ΔE with ranked defect cards and inline cropped A/B previews.
-- **Design Token Mapper (`--tokens`)** — loads W3C DTCG (`$value`), Style Dictionary (`value`), nested Tailwind JSON, or flat hex/`rgb()`/`rgba()` JSON (plus a built-in Tailwind preset).
+- **Design Token Mapper (`--tokens`)** — ships the full **244-color Tailwind palette** and parses **CSS custom properties (`globals.css` with `#hex`, `rgb()`, `hsl()`, `oklch()`)**, W3C DTCG (`$value`), Style Dictionary (`value`), nested Tailwind JSON, or flat JSON.
+- **Figma URL Import, Live Window Thumbnails &amp; Clean Simulator Capture** — paste any `figma.com/design/...?node-id=...` link with `⌘R` refresh, pick open windows with live visual thumbnails, capture clean bezel-free iOS Simulator screens via `xcrun simctl`, enter custom `W×H` viewports, and fine-tune custom crop edges.
 - **WCAG 2.1 + APCA W3 Contrast &amp; Corner Radius Detection** — automatically measures foreground/background contrast drops (both WCAG ratio and polarity-aware APCA `Lc`) plus rounded-rect radius drift.
-- **Offline Apple Vision OCR Diff** — non-blocking background text diffing inside defect regions.
+- **Offline Multi-Language Apple Vision OCR Diff** — non-blocking background text diffing with automatic language detection inside defect regions.
 - **Ignore Masks (`G`) &amp; Antialiasing Filter** — exclude dynamic regions (clocks, cursors, banners) and suppress 1px subpixel font fringes.
 - **Spatial Auto-Align (`⇧⌘G`)**, **Pixel Caliper (`M`)** with `Shift` axis-lock, and **8× Pixel Loupe (`Z`)**.
 
@@ -164,18 +192,21 @@ open "parity://compare?a=/path/to/ref.png&b=http://localhost:3000&mode=diff&auto
 ## Headless CLI Reference
 
 ```text
-parity diff  <reference-image> <build-image> [options]
-parity batch <reference-dir>   <build-dir>   [options]
+parity diff  <reference> <build> [options]      # files, http(s):// URLs, or simulator://booted
+parity batch <reference-dir> <build-dir> [options]
 parity open  <reference> <build> [--mode <m>] [--auto-align] [--auto-scan] [--tokens <spec>] [--print-url]
 parity open  demo [--tokens <file|tailwind>] [--print-url]
+parity mcp                                      # Native stdio JSON-RPC 2.0 MCP server
 parity demo  [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
 
   --threshold <ΔE>          CIE Lab ΔE threshold (default: 2.5; 0 = exact pixel match)
-  --ciede2000               Use CIEDE2000 perceptual color metric
+  --ciede2000               Use CIEDE2000 across global summary, Auto-Scan & heatmap
   --exact                   Disable subsampling stride for 1:1 full-resolution scan
   --ignore-aa               Suppress 1px antialiasing edge fringes
   --ignore <x,y,w,h>        Normalized [0..1] or pixel ignore rect (repeatable)
-  --tokens <file|tailwind>  Map measured colors to design tokens (W3C DTCG, Tailwind, flat JSON)
+  --tokens <file|tailwind>  244-color Tailwind preset, W3C DTCG/JSON, or .css (hsl/oklch)
+  --viewport <WxH>          Logical viewport for URL capture (default: 1440x900)
+  --scale <1..4>            Pixel scale factor for URL capture (default: 2.0)
   --auto-align              Solve global 2D alignment offset before diffing
   --auto-detect             Detect and rank defect clusters automatically (--auto-scan alias)
   --mode <mode>             (open) Initial viewport mode: split | onion | diff | side-by-side
@@ -183,7 +214,7 @@ parity demo  [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
   --update-baselines        (batch) Copy new or changed build images into <reference-dir>
   --fail-under <percent>    Exit with code 2 when match % is below threshold
   --format <fmt>            text | json | sarif | junit | markdown
-  --out <directory>         Write DIFF_REPORT.md, report.html, JSON, JUnit XML & crops
+  --out <directory>         Write DIFF_REPORT.md, standalone base64 report.html, JSON, JUnit & crops
   -v, --version             Print parity CLI version
 ```
 

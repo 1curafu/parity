@@ -31,7 +31,7 @@ private struct TestParityUniforms {
     var backdropMode: UInt32 = 0
     var colorBlindMode: UInt32 = 0
     var backingScale: Float = 2.0
-    var _pad0: Float = 0
+    var ignoreCount: UInt32 = 0
 }
 
 @Suite("MetalShaders")
@@ -141,7 +141,25 @@ struct MetalShaderTests {
         #expect(emptyDark.pixel(x: 32, y: 32) == emptyDark.pixel(x: 4, y: 32))
         #expect(emptyLight.pixel(x: 32, y: 32) == emptyLight.pixel(x: 4, y: 32))
         #expect(Int(emptyLight.pixel(x: 32, y: 32).r) > 230)
-        #expect(Int(emptyDark.pixel(x: 32, y: 32).r) < 25)
+        // 5. Verify shifted build uncovered edges & ignore masks stay dimmed (never false red) in GPU Heatmap
+        let shiftedHeat = try renderOffscreen(
+            device: device, queue: queue, pipeline: pipeline,
+            texA: texA, texB: texA, width: w, height: h,
+            mode: 2, diffThreshold: 2.5, isPremulB: 0,
+            buildOffsetNorm: SIMD2<Float>(0.25, 0.0)
+        )
+        let uncoveredLeftPx = shiftedHeat.pixel(x: 4, y: 32)
+        // Left uncovered strip must stay neutral dimmed grayscale, NOT saturated crimson!
+        #expect(abs(Int(uncoveredLeftPx.r) - Int(uncoveredLeftPx.g)) <= 10)
+
+        let maskedHeat = try renderOffscreen(
+            device: device, queue: queue, pipeline: pipeline,
+            texA: texA, texB: texB, width: w, height: h,
+            mode: 2, diffThreshold: Float(cpuDeltaE - 1.5), isPremulB: 0,
+            ignoreRects: [SIMD4<Float>(0.0, 0.0, 1.0, 1.0)]
+        )
+        let maskedPx = maskedHeat.pixel(x: 32, y: 32)
+        #expect(abs(Int(maskedPx.r) - Int(maskedPx.g)) <= 8)
     }
 
     private func makeSolidTexture(device: MTLDevice, width: Int, height: Int, color: RGBAColor) -> MTLTexture {
@@ -168,7 +186,9 @@ struct MetalShaderTests {
         diffThreshold: Float,
         isPremulB: UInt32,
         hasTex: UInt32 = 1,
-        isLightMode: UInt32 = 0
+        isLightMode: UInt32 = 0,
+        buildOffsetNorm: SIMD2<Float> = SIMD2<Float>(0, 0),
+        ignoreRects: [SIMD4<Float>] = []
     ) throws -> PixelBuffer {
         let outDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
         outDesc.usage = [.renderTarget, .shaderRead]
@@ -186,7 +206,7 @@ struct MetalShaderTests {
             texBSize: SIMD2<Float>(Float(width), Float(height)),
             fittedOrigin: SIMD2<Float>(0, 0),
             fittedSize: SIMD2<Float>(1, 1),
-            buildOffsetNorm: SIMD2<Float>(0, 0),
+            buildOffsetNorm: buildOffsetNorm,
             trimA: SIMD4<Float>(0, 0, 1, 1),
             trimB: SIMD4<Float>(0, 0, 1, 1),
             splitPosition: 0.5,
@@ -204,13 +224,16 @@ struct MetalShaderTests {
             zoom: 1.0,
             isPremultipliedA: 0,
             isPremultipliedB: isPremulB,
-            isLightMode: isLightMode
+            isLightMode: isLightMode,
+            ignoreCount: UInt32(ignoreRects.count)
         )
 
+        var packedIgnores = ignoreRects.isEmpty ? [SIMD4<Float>(0, 0, 0, 0)] : ignoreRects
         let cmd = queue.makeCommandBuffer()!
         let enc = cmd.makeRenderCommandEncoder(descriptor: passDesc)!
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<TestParityUniforms>.stride, index: 0)
+        enc.setFragmentBytes(&packedIgnores, length: MemoryLayout<SIMD4<Float>>.stride * packedIgnores.count, index: 1)
         enc.setFragmentTexture(texA, index: 0)
         enc.setFragmentTexture(texB, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)

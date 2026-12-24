@@ -11,6 +11,8 @@ struct SourcePickerSheet: View {
 
     @State private var selectedTab: PickerTab = .liveWindow
     @State private var urlInput: String = "http://localhost:3000"
+    @State private var figmaURLInput: String = ""
+    @State private var figmaScale: Double = 2.0
     @State private var selectedPreset: DevicePreset = .iphonePro
     @State private var autoTrimWindow: Bool = true
     @State private var searchQuery: String = ""
@@ -25,6 +27,7 @@ struct SourcePickerSheet: View {
     enum PickerTab: String, CaseIterable, Identifiable {
         case liveWindow = "Window"
         case webURL = "URL"
+        case figma = "Figma"
         case file = "File"
         var id: String { rawValue }
     }
@@ -127,6 +130,8 @@ struct SourcePickerSheet: View {
                     liveWindowTab
                 case .webURL:
                     webURLTab
+                case .figma:
+                    figmaTab
                 case .file:
                     localFileTab
                 }
@@ -134,7 +139,7 @@ struct SourcePickerSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ParityTheme.panelBG)
         }
-        .frame(width: 560, height: 470)
+        .frame(width: 580, height: 500)
         .onAppear {
             viewModel.pickerErrorMessage = nil
             if let preferred = viewModel.preferredPickerTab {
@@ -142,6 +147,7 @@ struct SourcePickerSheet: View {
                 case 0: selectedTab = .liveWindow
                 case 1: selectedTab = .webURL
                 case 2: selectedTab = .file
+                case 3: selectedTab = .figma
                 default: break
                 }
                 viewModel.preferredPickerTab = nil
@@ -183,6 +189,25 @@ struct SourcePickerSheet: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(ParityTheme.textSecondary)
                     .toggleStyle(.checkbox)
+
+                Button {
+                    Task { await viewModel.captureBootedSimulator(for: slot) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 10.5))
+                        Text("Sim Screen")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(ParityTheme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(ParityTheme.hoverBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: ParityTheme.refAccent, scaleAmount: 0.94))
+                .help("Capture clean, bezel-free screenshot from the booted iOS Simulator (xcrun simctl)")
 
                 Button {
                     Task { await viewModel.refreshWindows() }
@@ -284,13 +309,16 @@ struct SourcePickerSheet: View {
                                     await viewModel.selectLiveWindow(window, for: slot, autoTrim: autoTrimWindow)
                                 }
                             } label: {
-                                HStack(spacing: 10) {
-                                    windowAppIcon(for: window)
+                                HStack(spacing: 11) {
+                                    windowPreviewThumb(for: window)
 
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(window.appName)
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(ParityTheme.textPrimary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            windowAppIcon(for: window)
+                                            Text(window.appName)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundStyle(ParityTheme.textPrimary)
+                                        }
                                         if !window.title.isEmpty {
                                             Text(window.title)
                                                 .font(.system(size: 11))
@@ -306,7 +334,7 @@ struct SourcePickerSheet: View {
                                         .foregroundStyle(ParityTheme.textTertiary)
                                 }
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
+                                .padding(.vertical, 8)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(ParityTactileButtonStyle(
@@ -315,7 +343,7 @@ struct SourcePickerSheet: View {
                                 accent: slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent
                             ))
 
-                            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.leading, 46)
+                            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.leading, 84)
                         }
                     }
                 }
@@ -324,17 +352,39 @@ struct SourcePickerSheet: View {
     }
 
     @ViewBuilder
+    private func windowPreviewThumb(for window: CapturableWindowInfo) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(ParityTheme.canvasBG)
+            if let cg = viewModel.windowThumbnails[window.id] {
+                Image(decorative: cg, scale: 2.0)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 58, height: 36)
+            } else {
+                windowAppIcon(for: window)
+            }
+        }
+        .frame(width: 58, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
+        )
+    }
+
+    @ViewBuilder
     private func windowAppIcon(for window: CapturableWindowInfo) -> some View {
         if let appIcon = NSRunningApplication(processIdentifier: window.processID)?.icon {
             Image(nsImage: appIcon)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 20, height: 20)
+                .frame(width: 15, height: 15)
         } else {
             Image(systemName: iconForWindow(window))
-                .font(.system(size: 13))
+                .font(.system(size: 11))
                 .foregroundStyle(window.isDeveloperPriority ? ParityTheme.textPrimary : ParityTheme.textTertiary)
-                .frame(width: 20, height: 20)
+                .frame(width: 15, height: 15)
         }
     }
 
@@ -410,8 +460,11 @@ struct SourcePickerSheet: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ParityTheme.textSecondary)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
-                    ForEach(DevicePreset.allCases.filter { $0 != .custom }) { preset in
+                    ForEach(DevicePreset.allCases) { preset in
                         let active = selectedPreset == preset
+                        let badgeText = (preset == .custom)
+                            ? "\(viewModel.customViewportWidth)×\(viewModel.customViewportHeight) @\(Int(viewModel.customViewportScale))x"
+                            : preset.summary
                         Button {
                             selectedPreset = preset
                         } label: {
@@ -420,7 +473,7 @@ struct SourcePickerSheet: View {
                                     .font(.system(size: 11.5, weight: active ? .medium : .regular))
                                     .foregroundStyle(ParityTheme.textPrimary)
                                 Spacer()
-                                Text(preset.summary)
+                                Text(badgeText)
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(ParityTheme.textTertiary)
                             }
@@ -441,6 +494,66 @@ struct SourcePickerSheet: View {
                             scaleAmount: 0.975
                         ))
                     }
+                }
+
+                if selectedPreset == .custom {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 4) {
+                            Text("W")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            TextField("1280", value: $viewModel.customViewportWidth, format: .number)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(width: 58)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                        Text("×")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ParityTheme.textTertiary)
+
+                        HStack(spacing: 4) {
+                            Text("H")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            TextField("800", value: $viewModel.customViewportHeight, format: .number)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .frame(width: 58)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                        Spacer()
+
+                        HStack(spacing: 2) {
+                            ForEach([1.0, 2.0, 3.0], id: \.self) { sc in
+                                let active = abs(viewModel.customViewportScale - sc) < 0.1
+                                Button {
+                                    viewModel.customViewportScale = sc
+                                } label: {
+                                    Text("@\(Int(sc))x")
+                                        .font(.system(size: 10, weight: active ? .semibold : .regular, design: .monospaced))
+                                        .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 4)
+                                        .background(active ? ParityTheme.activePillBG : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(2)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .padding(.top, 2)
                 }
             }
 
@@ -508,6 +621,86 @@ struct SourcePickerSheet: View {
                 }
         }
         .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4.5, active: active))
+    }
+
+    private var figmaTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Figma Frame URL")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                TextField("https://www.figma.com/design/<fileKey>/...?node-id=12-34", text: $figmaURLInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(9)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .onSubmit {
+                        Task { await viewModel.loadFigmaFrame(urlString: figmaURLInput, scale: figmaScale, for: slot) }
+                    }
+                Text("In Figma: right-click any frame → Copy link to selection. Press ⌘R anytime to re-fetch after edits.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(ParityTheme.textTertiary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Personal Access Token (stored locally on this Mac)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                SecureField("figd_...", text: $viewModel.figmaAccessToken)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(9)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+            }
+
+            HStack {
+                Text("Render Scale")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                Spacer()
+                HStack(spacing: 2) {
+                    ForEach([1.0, 2.0, 3.0], id: \.self) { sc in
+                        let active = abs(figmaScale - sc) < 0.1
+                        Button {
+                            figmaScale = sc
+                        } label: {
+                            Text("@\(Int(sc))x PNG")
+                                .font(.system(size: 10.5, weight: active ? .semibold : .regular, design: .monospaced))
+                                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(active ? ParityTheme.activePillBG : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(2)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+            }
+
+            Spacer()
+
+            Button {
+                Task { await viewModel.loadFigmaFrame(urlString: figmaURLInput, scale: figmaScale, for: slot) }
+            } label: {
+                Text("Import Figma Frame")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(ParityTheme.primaryActionInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(ParityTheme.primaryActionFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7))
+        }
+        .padding(18)
     }
 
     private var localFileTab: some View {

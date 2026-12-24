@@ -132,7 +132,8 @@ enum AppVerificationRunner {
         viewModel.mode = .diffHeatmap
         viewModel.showInspector = true
         viewModel.inspectorTab = .issues
-        try await Task.sleep(for: .milliseconds(350))
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(450))
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("05-demo-heatmap-dark.png"))
         print("✓ Captured 05-demo-heatmap-dark.png")
 
@@ -172,9 +173,11 @@ enum AppVerificationRunner {
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("07-demo-loupe-tune-light.png"))
         print("✓ Captured 07-demo-loupe-tune-light.png (A=\(sample.colorA.hexString) B=\(sample.colorB.hexString) ΔE=\(String(format: "%.1f", sample.deltaE)))")
 
-        // 7b. Auto-Scan Defects + Design Tokens + Corner Radius + WCAG Contrast + Motion Sparkline Peak Verification (Dark Mode)
+        // 7b. Auto-Scan Defects + Design Tokens + Corner Radius + WCAG/APCA Contrast (clean shot without stray caliper)
         viewModel.loupeEnabled = false
         viewModel.clearHover()
+        let savedMeasurements = viewModel.measurements
+        viewModel.measurements = []
         viewModel.appearance = .dark
         viewModel.resolvedIsLightMode = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -199,9 +202,11 @@ enum AppVerificationRunner {
             throw QAError.assertionFailed("Auto-Scan accuracy check failed: defects=\(viewModel.annotations.count)")
         }
         viewModel.toastMessage = nil
-        try await Task.sleep(for: .milliseconds(220))
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(240))
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("08-autoscan-dark.png"))
-        print("✓ Captured 08-autoscan-dark.png (auto-detected 3 defects + +6,+4px shift, sky-400→blue-600, radius & WCAG)")
+        viewModel.measurements = savedMeasurements
+        print("✓ Captured 08-autoscan-dark.png (auto-detected 3 defects + +6,+4px shift, sky-400→blue-600, radius, WCAG & APCA)")
 
         // 7b2. Render Interactive Parity Playbook Sheet across all 3 tabs (Dark & Light Mode)
         try captureSwiftUIView(

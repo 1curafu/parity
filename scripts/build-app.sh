@@ -57,12 +57,17 @@ rm -rf "$OUT_APP"
 cp -R "$BUILT_APP" "$OUT_APP"
 
 CLI_BIN="$ROOT_DIR/.build/release/parity"
+ENTITLEMENTS="$ROOT_DIR/Sources/ParityApp/Parity.entitlements"
 if [ -x "$CLI_BIN" ]; then
   echo "→ Bundling 'parity' CLI into Parity.app/Contents/Resources/parity..."
   cp "$CLI_BIN" "$OUT_APP/Contents/Resources/parity"
   chmod +x "$OUT_APP/Contents/Resources/parity"
-  codesign --force --deep --sign - --timestamp=none "$OUT_APP"
+  codesign --force --sign - --timestamp=none "$OUT_APP/Contents/Resources/parity"
 fi
+if [ -d "$OUT_APP/Contents/Frameworks/ParityCore.framework" ]; then
+  codesign --force --sign - --timestamp=none "$OUT_APP/Contents/Frameworks/ParityCore.framework"
+fi
+codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$OUT_APP"
 
 echo "✓ Built: $OUT_APP"
 

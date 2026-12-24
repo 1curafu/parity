@@ -102,7 +102,7 @@ struct StudioLoadingOverlay: View {
     var body: some View {
         ZStack {
             ParityTheme.canvasBG
-                .opacity(colorScheme == .light ? 0.56 : 0.62)
+                .opacity(colorScheme == .light ? 0.90 : 0.92)
                 .ignoresSafeArea()
 
             HStack(spacing: 13) {

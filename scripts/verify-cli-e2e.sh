@@ -38,9 +38,11 @@ grep -q "blue-600" "$WORK/demo/DIFF_REPORT.md"
 grep -q "Corner Radius" "$WORK/demo/DIFF_REPORT.md"
 grep -q "WCAG" "$WORK/demo/DIFF_REPORT.md"
 grep -q "APCA Lc" "$WORK/demo/DIFF_REPORT.md"
+grep -q "data:image/png;base64," "$WORK/demo/report.html"
 grep -q "pointerdown" "$WORK/demo/report.html"
 grep -q "toggleTheme" "$WORK/demo/report.html"
-echo "✓ Demo bundle, tokens, radius, WCAG/APCA & interactive HTML verified"
+grep -q "execCommand('copy')" "$WORK/demo/report.html"
+echo "✓ Demo bundle, tokens, radius, WCAG/APCA & standalone base64 HTML verified"
 
 echo "=== 3. Exact match (--threshold 0 --exact) on identical images ==="
 "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-reference.png" \
@@ -71,7 +73,17 @@ JSON
   --format markdown > "$WORK/dtcg.md"
 grep -q "brand.ctaPrimary" "$WORK/dtcg.md"
 grep -q "brand.ctaWrong" "$WORK/dtcg.md"
-echo "✓ W3C DTCG tokens, CIEDE2000, AA filter & ignore masks verified"
+cat > "$WORK/tokens.css" <<'CSS'
+:root {
+  --color-brand-sky: oklch(0.7535 0.139 232.661);
+  --color-brand-wrong: #2563EB;
+}
+CSS
+"$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" \
+  --auto-detect --tokens "$WORK/tokens.css" --format markdown > "$WORK/css-tokens.md"
+grep -q "brand-sky" "$WORK/css-tokens.md"
+grep -q "brand-wrong" "$WORK/css-tokens.md"
+echo "✓ W3C DTCG & CSS oklch() custom property tokens, CIEDE2000, AA filter & ignore masks verified"
 
 echo "=== 5. All 5 output formats validation (text, json, sarif, junit, markdown) ==="
 "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" \
@@ -105,6 +117,8 @@ cp "$WORK/demo/full-reference.png" "$WORK/batch-ref/same.png"
 cp "$WORK/demo/full-reference.png" "$WORK/batch-build/same.png"
 cp "$WORK/demo/full-reference.png" "$WORK/batch-ref/nested/changed.png"
 cp "$WORK/demo/full-build.png"     "$WORK/batch-build/nested/changed.png"
+cp "$WORK/demo/full-reference.png" "$WORK/batch-ref/nested_changed.png"
+cp "$WORK/demo/full-build.png"     "$WORK/batch-build/nested_changed.png"
 cp "$WORK/demo/full-build.png"     "$WORK/batch-build/new-screen.png"
 cp "$WORK/demo/full-reference.png" "$WORK/batch-ref/removed-screen.png"
 
@@ -118,16 +132,24 @@ test -f "$WORK/batch-report/index.html"
 test -f "$WORK/batch-report/junit.xml"
 test -f "$WORK/batch-report/batch-report.json"
 
-python3 - "$WORK/batch-report/batch-report.json" "$WORK/batch-report/junit.xml" <<'PY'
-import json, sys, xml.etree.ElementTree as ET
-cases = {c["relativePath"]: c["status"] for c in json.load(open(sys.argv[1]))}
-assert cases["same.png"] == "pass", cases
-assert cases["nested/changed.png"] == "fail", cases
-assert cases["new-screen.png"] == "missing_reference", cases
-assert cases["removed-screen.png"] == "missing_build", cases
+python3 - "$WORK/batch-report/batch-report.json" "$WORK/batch-report/junit.xml" "$WORK/batch-report" <<'PY'
+import json, os, sys, xml.etree.ElementTree as ET
+raw = json.load(open(sys.argv[1]))
+cases = {c["relativePath"]: c for c in raw}
+assert cases["same.png"]["status"] == "pass", cases
+assert cases["nested/changed.png"]["status"] == "fail", cases
+assert cases["nested_changed.png"]["status"] == "fail", cases
+assert cases["new-screen.png"]["status"] == "missing_reference", cases
+assert cases["removed-screen.png"]["status"] == "missing_build", cases
+# Verify colliding names (nested/changed.png vs nested_changed.png) get distinct report folders!
+p1 = cases["nested/changed.png"]["reportRelativePath"]
+p2 = cases["nested_changed.png"]["reportRelativePath"]
+assert p1 and p2 and p1 != p2, (p1, p2)
+assert os.path.isfile(os.path.join(sys.argv[3], p1)), p1
+assert os.path.isfile(os.path.join(sys.argv[3], p2)), p2
 root = ET.parse(sys.argv[2]).getroot()
-assert root.attrib["tests"] == "4"
-assert root.attrib["failures"] == "3"
+assert root.attrib["tests"] == "5"
+assert root.attrib["failures"] == "4"
 PY
 
 # Remove obsolete baseline, then test --update-baselines heals changed + new screens
@@ -139,10 +161,10 @@ test -f "$WORK/batch-ref/new-screen.png"
 python3 - "$WORK/batch-healed.junit.xml" <<'PY'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
-assert root.attrib["tests"] == "3"
+assert root.attrib["tests"] == "4"
 assert root.attrib["failures"] == "0"
 PY
-echo "✓ Batch runner (pass/fail/missing/update-baselines) verified"
+echo "✓ Batch runner (pass/fail/collision-dedup/missing/update-baselines) verified"
 
 echo "=== 7. Deep-link URL builder (parity open --print-url) ==="
 OPEN_DEMO_URL="$("$CLI" open demo --tokens tailwind --print-url)"
@@ -162,7 +184,29 @@ assert q["tokens"][0] == "tailwind", q
 PY
 echo "✓ parity open --print-url verified for demo & file/URL compare"
 
-echo "=== 8. Negative CLI validation (unknown flags, NaN, out-of-range, missing files) ==="
+echo "=== 8. Native MCP JSON-RPC 2.0 server (parity mcp) ==="
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"parity_diff\",\"arguments\":{\"reference\":\"$WORK/demo/full-reference.png\",\"build\":\"$WORK/demo/full-build.png\",\"tokens\":\"tailwind\",\"auto_detect\":true,\"format\":\"markdown\"}}}" \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"parity_open","arguments":{"reference":"demo","tokens":"tailwind","print_url_only":true}}}' \
+  | "$CLI" mcp > "$WORK/mcp-out.jsonl"
+python3 - "$WORK/mcp-out.jsonl" <<'PY'
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+assert len(lines) == 4, lines
+assert lines[0]["result"]["serverInfo"]["name"] == "parity"
+tool_names = {t["name"] for t in lines[1]["result"]["tools"]}
+assert {"parity_diff", "parity_batch", "parity_capture_simulator", "parity_open"} <= tool_names, tool_names
+diff_text = lines[2]["result"]["content"][0]["text"]
+assert lines[2]["result"]["isError"] is False
+assert "sky-400" in diff_text and "APCA Lc" in diff_text, diff_text
+assert lines[3]["result"]["content"][0]["text"] == "parity://demo?tokens=tailwind"
+PY
+echo "✓ Native parity mcp JSON-RPC server verified (initialize, tools/list, parity_diff, parity_open)"
+
+echo "=== 9. Negative CLI validation (unknown flags, NaN, out-of-range, missing files) ==="
 expect_error() {
   set +e
   "$@" >/dev/null 2>&1

@@ -12,6 +12,7 @@ public enum DefectDetector {
         public var minChangedRatio: Double
         public var ignoreRegions: [IgnoreRegion]
         public var ignoreAntialiasing: Bool
+        public var useCIEDE2000: Bool
         public var tokenMap: DesignTokenMap?
 
         public init(
@@ -22,6 +23,7 @@ public enum DefectDetector {
             minChangedRatio: Double = 0.00038,
             ignoreRegions: [IgnoreRegion] = [],
             ignoreAntialiasing: Bool = false,
+            useCIEDE2000: Bool = false,
             tokenMap: DesignTokenMap? = nil
         ) {
             self.thresholdDeltaE = thresholdDeltaE.isFinite ? max(0.0, thresholdDeltaE) : 2.5
@@ -31,6 +33,7 @@ public enum DefectDetector {
             self.minChangedRatio = minChangedRatio
             self.ignoreRegions = ignoreRegions
             self.ignoreAntialiasing = ignoreAntialiasing
+            self.useCIEDE2000 = useCIEDE2000
             self.tokenMap = tokenMap
         }
     }
@@ -92,7 +95,7 @@ public enum DefectDetector {
                     }
                     let cA = reference.sampleNormalized(u: uvA.x, v: uvA.y)
                     let cB = build.sampleNormalized(u: uvB.x, v: uvB.y)
-                    let dE = ColorMath.deltaE(cA, cB)
+                    let dE = options.useCIEDE2000 ? ColorMath.deltaE2000(cA, cB) : ColorMath.deltaE(cA, cB)
                     if dE > peakDE {
                         if options.ignoreAntialiasing && DiffAnalyzer.exceedsThreshold(dE, threshold: options.thresholdDeltaE) {
                             if DiffAnalyzer.isAntialiasedPixel(
@@ -293,14 +296,19 @@ public enum DefectDetector {
                 thresholdDeltaE: options.thresholdDeltaE,
                 transform: transform,
                 ignoreRegions: options.ignoreRegions,
+                ignoreAntialiasing: options.ignoreAntialiasing,
+                useCIEDE2000: options.useCIEDE2000,
                 tokenMap: options.tokenMap
             )
             guard metrics.changedPixels > 0 else { continue }
             let pr = box.rect.pixelRect(in: contentSize)
             let tokenA = metrics.displayColorA
             let tokenB = metrics.displayColorB
+            let hasNamedToken = (metrics.tokenNameA != nil || metrics.tokenNameB != nil)
             let tokenLabelA = metrics.tokenNameA.map { "\($0) (\(tokenA.displayHex))" } ?? tokenA.displayHex
             let tokenLabelB = metrics.tokenNameB.map { "\($0) (\(tokenB.displayHex))" } ?? tokenB.displayHex
+            let colorWord = hasNamedToken ? "token" : "color"
+            let colorWordCap = hasNamedToken ? "Token" : "Color"
             let colorShift = metrics.effectiveColorDriftDeltaE
             let hasLocalShift = metrics.formattedShift != nil
 
@@ -323,8 +331,9 @@ public enum DefectDetector {
                 if colorShift >= 6.0 {
                     title = "\(zone) shift & color"
                     note = String(
-                        format: "Shifted %@ · token %@ → %@ (ΔE %.1f, %.0f%% match).",
+                        format: "Shifted %@ · %@ %@ → %@ (ΔE %.1f, %.0f%% match).",
                         shiftText,
+                        colorWord,
                         tokenLabelA,
                         tokenLabelB,
                         colorShift,
@@ -342,7 +351,8 @@ public enum DefectDetector {
             } else {
                 title = colorShift >= 8.0 ? "\(zone) color / style drift" : "\(zone) visual mismatch"
                 note = String(
-                    format: "Token %@ → %@ (ΔE %.1f) · %.0f%% match (mean ΔE %.1f).",
+                    format: "%@ %@ → %@ (ΔE %.1f) · %.0f%% match (mean ΔE %.1f).",
+                    colorWordCap,
                     tokenLabelA,
                     tokenLabelB,
                     colorShift,

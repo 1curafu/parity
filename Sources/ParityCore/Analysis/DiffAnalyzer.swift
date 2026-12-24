@@ -93,7 +93,8 @@ public enum DiffAnalyzer {
 
     @inline(__always)
     private static func luma(_ c: RGBAColor) -> Double {
-        0.299 * Double(c.r) + 0.587 * Double(c.g) + 0.114 * Double(c.b)
+        let alpha = Double(c.a) / 255.0
+        return (0.299 * Double(c.r) + 0.587 * Double(c.g) + 0.114 * Double(c.b)) * alpha
     }
 
     /// Lightweight antialiasing detector (inspired by Vysniauskas / Pixelmatch):
@@ -213,6 +214,20 @@ public enum DiffAnalyzer {
         let rowCount = yRows.count
         guard rowCount > 0 else { return .empty }
 
+        let tileCols = 8
+        let tileRows = 8
+        let tileCount = tileCols * tileRows
+
+        struct TileAccum {
+            var n = 0
+            var sumLA = 0.0, sumLB = 0.0
+            var sumLA2 = 0.0, sumLB2 = 0.0
+            var sumLALB = 0.0
+            var sumAA = 0.0, sumAB = 0.0
+            var sumAA2 = 0.0, sumAB2 = 0.0
+            var sumAAAB = 0.0
+        }
+
         struct ChunkAccum {
             var total = 0
             var changed = 0
@@ -220,11 +235,8 @@ public enum DiffAnalyzer {
             var sumDelta = 0.0
             var maxDelta = 0.0
             var mseSum = 0.0
-            var sumLA = 0.0
-            var sumLB = 0.0
-            var sumLA2 = 0.0
-            var sumLB2 = 0.0
-            var sumLALB = 0.0
+            var alphaDiffDetected = false
+            var tiles = [TileAccum](repeating: TileAccum(), count: 64)
             var minU = 1.0
             var minV = 1.0
             var maxU = 0.0
@@ -244,6 +256,7 @@ public enum DiffAnalyzer {
             for ri in rStart..<rEnd {
                 let y = yRows[ri]
                 let v = (Double(y) + 0.5) * invH
+                let ty = min(tileRows - 1, Int(v * Double(tileRows)))
                 for x in stride(from: 0, to: contentSize.width, by: strideStep) {
                     let u = (Double(x) + 0.5) * invW
                     if hasIgnores && isIgnored(u: u, v: v, regions: ignoreRegions) {
@@ -278,13 +291,24 @@ public enum DiffAnalyzer {
                     let da = Double(Int(cA.a) - Int(cB.a))
                     acc.mseSum += (dr * dr + dg * dg + db * db + da * da) * 0.25
 
+                    let tx = min(tileCols - 1, Int(u * Double(tileCols)))
+                    let tIdx = ty * tileCols + tx
                     let la = luma(cA)
                     let lb = luma(cB)
-                    acc.sumLA += la
-                    acc.sumLB += lb
-                    acc.sumLA2 += la * la
-                    acc.sumLB2 += lb * lb
-                    acc.sumLALB += la * lb
+                    let aa = Double(cA.a)
+                    let ab = Double(cB.a)
+                    if cA.a != cB.a { acc.alphaDiffDetected = true }
+                    acc.tiles[tIdx].n += 1
+                    acc.tiles[tIdx].sumLA += la
+                    acc.tiles[tIdx].sumLB += lb
+                    acc.tiles[tIdx].sumLA2 += la * la
+                    acc.tiles[tIdx].sumLB2 += lb * lb
+                    acc.tiles[tIdx].sumLALB += la * lb
+                    acc.tiles[tIdx].sumAA += aa
+                    acc.tiles[tIdx].sumAB += ab
+                    acc.tiles[tIdx].sumAA2 += aa * aa
+                    acc.tiles[tIdx].sumAB2 += ab * ab
+                    acc.tiles[tIdx].sumAAAB += aa * ab
 
                     if exceedsThreshold(dE, threshold: thresholdDeltaE) {
                         if ignoreAntialiasing && isAntialiasedPixel(
@@ -325,11 +349,20 @@ public enum DiffAnalyzer {
             merged.sumDelta += c.sumDelta
             if c.maxDelta > merged.maxDelta { merged.maxDelta = c.maxDelta }
             merged.mseSum += c.mseSum
-            merged.sumLA += c.sumLA
-            merged.sumLB += c.sumLB
-            merged.sumLA2 += c.sumLA2
-            merged.sumLB2 += c.sumLB2
-            merged.sumLALB += c.sumLALB
+            if c.alphaDiffDetected { merged.alphaDiffDetected = true }
+            for t in 0..<tileCount {
+                merged.tiles[t].n += c.tiles[t].n
+                merged.tiles[t].sumLA += c.tiles[t].sumLA
+                merged.tiles[t].sumLB += c.tiles[t].sumLB
+                merged.tiles[t].sumLA2 += c.tiles[t].sumLA2
+                merged.tiles[t].sumLB2 += c.tiles[t].sumLB2
+                merged.tiles[t].sumLALB += c.tiles[t].sumLALB
+                merged.tiles[t].sumAA += c.tiles[t].sumAA
+                merged.tiles[t].sumAB += c.tiles[t].sumAB
+                merged.tiles[t].sumAA2 += c.tiles[t].sumAA2
+                merged.tiles[t].sumAB2 += c.tiles[t].sumAB2
+                merged.tiles[t].sumAAAB += c.tiles[t].sumAAAB
+            }
             if c.changed > 0 {
                 if c.minU < merged.minU { merged.minU = c.minU }
                 if c.minV < merged.minV { merged.minV = c.minV }
@@ -338,7 +371,24 @@ public enum DiffAnalyzer {
             }
         }
 
-        guard merged.total > 0 else { return .empty }
+        guard merged.total > 0 else {
+            return GlobalDiffSummary(
+                matchPercentage: 100.0,
+                diffPercentage: 0.0,
+                changedPixels: 0,
+                totalPixels: 0,
+                ignoredPixels: merged.ignored,
+                strideStep: strideStep,
+                meanDeltaE: 0.0,
+                maxDeltaE: 0.0,
+                psnr: 99.9,
+                ssim: 1.0,
+                diffBoundingBox: nil,
+                sizeMismatch: reference.size != build.size,
+                sizeA: reference.size,
+                sizeB: build.size
+            )
+        }
         let n = Double(merged.total)
         let diffRatio = Double(merged.changed) / n
         let matchPct = finiteClamp((1.0 - diffRatio) * 100.0, 0.0, 100.0)
@@ -346,17 +396,41 @@ public enum DiffAnalyzer {
         let mse = merged.mseSum / n
         let psnr = mse <= 1e-9 ? 99.9 : min(99.9, 10.0 * log10((255.0 * 255.0) / mse))
 
-        // Global structural similarity (SSIM) over luminance
-        let muA = merged.sumLA / n
-        let muB = merged.sumLB / n
-        let varA = max(0.0, merged.sumLA2 / n - muA * muA)
-        let varB = max(0.0, merged.sumLB2 / n - muB * muB)
-        let covAB = merged.sumLALB / n - muA * muB
+        // Alpha-aware tiled 8×8 Mean Structural Similarity (MSSIM) so localized defects
+        // and alpha-only opacity changes register accurately.
         let c1 = (0.01 * 255.0) * (0.01 * 255.0)
         let c2 = (0.03 * 255.0) * (0.03 * 255.0)
-        let ssimNum = (2.0 * muA * muB + c1) * (2.0 * covAB + c2)
-        let ssimDen = (muA * muA + muB * muB + c1) * (varA + varB + c2)
-        let ssim = ssimDen > 1e-9 ? finiteClamp(ssimNum / ssimDen, 0.0, 1.0) : 1.0
+        var ssimWeightedSum = 0.0
+        var ssimWeightTotal = 0.0
+        for tile in merged.tiles where tile.n > 0 {
+            let tn = Double(tile.n)
+            let muA = tile.sumLA / tn
+            let muB = tile.sumLB / tn
+            let varA = max(0.0, tile.sumLA2 / tn - muA * muA)
+            let varB = max(0.0, tile.sumLB2 / tn - muB * muB)
+            let covAB = tile.sumLALB / tn - muA * muB
+            let numL = (2.0 * muA * muB + c1) * (2.0 * covAB + c2)
+            let denL = (muA * muA + muB * muB + c1) * (varA + varB + c2)
+            let tileLumaSSIM = denL > 1e-9 ? finiteClamp(numL / denL, 0.0, 1.0) : 1.0
+
+            let tileScore: Double
+            if merged.alphaDiffDetected {
+                let muAA = tile.sumAA / tn
+                let muAB = tile.sumAB / tn
+                let varAA = max(0.0, tile.sumAA2 / tn - muAA * muAA)
+                let varAB = max(0.0, tile.sumAB2 / tn - muAB * muAB)
+                let covA = tile.sumAAAB / tn - muAA * muAB
+                let numA = (2.0 * muAA * muAB + c1) * (2.0 * covA + c2)
+                let denA = (muAA * muAA + muAB * muAB + c1) * (varAA + varAB + c2)
+                let tileAlphaSSIM = denA > 1e-9 ? finiteClamp(numA / denA, 0.0, 1.0) : 1.0
+                tileScore = 0.55 * tileLumaSSIM + 0.45 * tileAlphaSSIM
+            } else {
+                tileScore = tileLumaSSIM
+            }
+            ssimWeightedSum += tileScore * tn
+            ssimWeightTotal += tn
+        }
+        let ssim = ssimWeightTotal > 0 ? finiteClamp(ssimWeightedSum / ssimWeightTotal, 0.0, 1.0) : 1.0
 
         let bbox: NormalizedRect? = merged.changed > 0
             ? NormalizedRect(
@@ -395,6 +469,8 @@ public enum DiffAnalyzer {
         thresholdDeltaE: Double = 2.5,
         transform: ViewportTransform = .identity,
         ignoreRegions: [IgnoreRegion] = [],
+        ignoreAntialiasing: Bool = false,
+        useCIEDE2000: Bool = false,
         tokenMap: DesignTokenMap? = nil
     ) -> RegionDiffMetrics {
         let clamped = rect.clampedToUnit()
@@ -416,6 +492,7 @@ public enum DiffAnalyzer {
         let invW = 1.0 / Double(contentSize.width)
         let invH = 1.0 / Double(contentSize.height)
         let hasIgnores = !ignoreRegions.isEmpty
+        let hasSpatialOffset = (transform.buildOffsetPixels != .zero || abs(transform.buildScale - 1.0) > 1e-6)
 
         var total = 0
         var changed = 0
@@ -464,25 +541,40 @@ public enum DiffAnalyzer {
 
                 let uvA = transform.rawUVForA(contentUV: uv)
                 let uvB = transform.rawUVForBPrecomputed(contentUV: uv, invContentW: invW, invContentH: invH)
+                if hasSpatialOffset && (uvB.x < 0 || uvB.y < 0) { continue }
 
                 let cA = reference.sampleNormalized(u: uvA.x, v: uvA.y)
                 let cB = build.sampleNormalized(u: uvB.x, v: uvB.y)
 
-                let dE = ColorMath.deltaE(cA, cB)
+                let dE = useCIEDE2000 ? ColorMath.deltaE2000(cA, cB) : ColorMath.deltaE(cA, cB)
                 total += 1
                 sumDelta += dE
                 if dE > maxDelta { maxDelta = dE }
                 if exceedsThreshold(dE, threshold: thresholdDeltaE) {
-                    changed += 1
-                    let keyA = quantKey(cA)
-                    var bA = bucketsA[keyA] ?? ColorBucket(key: keyA)
-                    bA.count += 1; bA.r += Int(cA.r); bA.g += Int(cA.g); bA.b += Int(cA.b); bA.a += Int(cA.a)
-                    bucketsA[keyA] = bA
+                    if ignoreAntialiasing && isAntialiasedPixel(
+                        reference: reference,
+                        build: build,
+                        u: u,
+                        v: v,
+                        stepU: invW,
+                        stepV: invH,
+                        transform: transform,
+                        invContentW: invW,
+                        invContentH: invH
+                    ) {
+                        // Do not count 1px antialiasing fringe as a changed defect pixel
+                    } else {
+                        changed += 1
+                        let keyA = quantKey(cA)
+                        var bA = bucketsA[keyA] ?? ColorBucket(key: keyA)
+                        bA.count += 1; bA.r += Int(cA.r); bA.g += Int(cA.g); bA.b += Int(cA.b); bA.a += Int(cA.a)
+                        bucketsA[keyA] = bA
 
-                    let keyB = quantKey(cB)
-                    var bB = bucketsB[keyB] ?? ColorBucket(key: keyB)
-                    bB.count += 1; bB.r += Int(cB.r); bB.g += Int(cB.g); bB.b += Int(cB.b); bB.a += Int(cB.a)
-                    bucketsB[keyB] = bB
+                        let keyB = quantKey(cB)
+                        var bB = bucketsB[keyB] ?? ColorBucket(key: keyB)
+                        bB.count += 1; bB.r += Int(cB.r); bB.g += Int(cB.g); bB.b += Int(cB.b); bB.a += Int(cB.a)
+                        bucketsB[keyB] = bB
+                    }
                 }
 
                 sumRA += Int(cA.r); sumGA += Int(cA.g); sumBA += Int(cA.b); sumAA += Int(cA.a)
@@ -559,7 +651,7 @@ public enum DiffAnalyzer {
                         guard uvB.x >= 0, uvB.y >= 0 else { continue }
                         let cA = reference.sampleNormalized(u: uvA.x, v: uvA.y)
                         let cB = build.sampleNormalized(u: uvB.x, v: uvB.y)
-                        let dE = ColorMath.deltaE(cA, cB)
+                        let dE = useCIEDE2000 ? ColorMath.deltaE2000(cA, cB) : ColorMath.deltaE(cA, cB)
                         wTotal += 1
                         wSumDE += dE
                         if exceedsThreshold(dE, threshold: thresholdDeltaE) {
@@ -592,7 +684,7 @@ public enum DiffAnalyzer {
                           let wDomB = dominantColor(from: wBucketsB) {
                     domA = wDomA
                     domB = wDomB
-                    postWarpDE = ColorMath.deltaE(wDomA, wDomB)
+                    postWarpDE = useCIEDE2000 ? ColorMath.deltaE2000(wDomA, wDomB) : ColorMath.deltaE(wDomA, wDomB)
                 }
             }
         }
@@ -1068,7 +1160,9 @@ public enum DiffAnalyzer {
         thresholdDeltaE: Double = 2.5,
         amplification: Double = 3.0,
         transform: ViewportTransform = .identity,
-        ignoreRegions: [IgnoreRegion] = []
+        ignoreRegions: [IgnoreRegion] = [],
+        ignoreAntialiasing: Bool = false,
+        useCIEDE2000: Bool = false
     ) -> PixelBuffer {
         let contentSize = transform.contentPixelSize(referenceSize: reference.size)
         let w = contentSize.width
@@ -1078,6 +1172,7 @@ public enum DiffAnalyzer {
         let invW = 1.0 / Double(w)
         let invH = 1.0 / Double(h)
         let hasIgnores = !ignoreRegions.isEmpty
+        let hasSpatialOffset = (transform.buildOffsetPixels != .zero || abs(transform.buildScale - 1.0) > 1e-6)
         let safeThreshold = max(0.0, thresholdDeltaE)
         let safeAmp = max(0.1, amplification)
 
@@ -1109,10 +1204,37 @@ public enum DiffAnalyzer {
                     }
 
                     let uvB = transform.rawUVForBPrecomputed(contentUV: uv, invContentW: invW, invContentH: invH)
-                    let cB = build.sampleNormalized(u: uvB.x, v: uvB.y)
-                    let dE = ColorMath.deltaE(cA, cB)
+                    // Uncovered border strips caused purely by spatial alignment offset/scale render dimmed, not false red.
+                    if hasSpatialOffset && (uvB.x < 0 || uvB.y < 0) {
+                        let alphaFrac = Double(cA.a) / 255.0
+                        let l = (0.299 * Double(cA.r) + 0.587 * Double(cA.g) + 0.114 * Double(cA.b)) * alphaFrac * 0.22 + (1.0 - alphaFrac) * 14.0
+                        let gray = UInt8(min(255, max(0, Int(l))))
+                        outBox.storage[idx] = gray
+                        outBox.storage[idx + 1] = gray
+                        outBox.storage[idx + 2] = UInt8(min(255, Int(l * 1.06)))
+                        outBox.storage[idx + 3] = 255
+                        continue
+                    }
 
-                    if !exceedsThreshold(dE, threshold: safeThreshold) {
+                    let cB = build.sampleNormalized(u: uvB.x, v: uvB.y)
+                    let dE = useCIEDE2000 ? ColorMath.deltaE2000(cA, cB) : ColorMath.deltaE(cA, cB)
+
+                    var isChanged = exceedsThreshold(dE, threshold: safeThreshold)
+                    if isChanged && ignoreAntialiasing && isAntialiasedPixel(
+                        reference: reference,
+                        build: build,
+                        u: u,
+                        v: v,
+                        stepU: invW,
+                        stepV: invH,
+                        transform: transform,
+                        invContentW: invW,
+                        invContentH: invH
+                    ) {
+                        isChanged = false
+                    }
+
+                    if !isChanged {
                         let alphaFrac = Double(cA.a) / 255.0
                         let l = (0.299 * Double(cA.r) + 0.587 * Double(cA.g) + 0.114 * Double(cA.b)) * alphaFrac * 0.28 + (1.0 - alphaFrac) * 18.0
                         let gray = UInt8(min(255, max(0, Int(l))))

@@ -104,6 +104,13 @@ runs:
           exit 1
         fi
 
+    - name: Cache compiled parity CLI binary
+      if: inputs.parity-bin == ''
+      uses: actions/cache@v5
+      with:
+        path: ${{ github.action_path }}/.build/release/parity
+        key: parity-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Sources/ParityCore/**/*.swift', 'Sources/ParityCLI/**/*.swift') }}
+
     - name: Resolve or build parity CLI binary
       id: build-parity
       shell: bash
@@ -199,6 +206,10 @@ runs:
         fi
 
         if [ -n "$IN_OUT" ] && [ -f "$IN_OUT/junit.xml" ]; then
+          echo "junit-path=$IN_OUT/junit.xml" >> "$GITHUB_OUTPUT"
+        elif [ "$IN_FORMAT" = "junit" ] && [ -n "$IN_OUT" ]; then
+          mkdir -p "$IN_OUT"
+          cp "$OUT_FILE" "$IN_OUT/junit.xml"
           echo "junit-path=$IN_OUT/junit.xml" >> "$GITHUB_OUTPUT"
         else
           echo "junit-path=" >> "$GITHUB_OUTPUT"

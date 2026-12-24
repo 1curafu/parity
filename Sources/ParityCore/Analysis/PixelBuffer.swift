@@ -93,22 +93,14 @@ public struct PixelBuffer: Equatable, Sendable {
             case 4: // Flip vertical
                 context.translateBy(x: 0, y: h)
                 context.scaleBy(x: 1, y: -1)
-            case 5: // Transpose
-                context.translateBy(x: w, y: h)
-                context.rotate(by: .pi / 2)
-                context.scaleBy(x: -1, y: 1)
-                context.translateBy(x: -CGFloat(srcW), y: 0)
+            case 5: // Transpose (flip across main diagonal TL <-> BR)
+                context.concatenate(CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: w, ty: h))
             case 6: // Rotate 90 CW (portrait iPhone photo)
-                context.translateBy(x: 0, y: h)
-                context.rotate(by: -.pi / 2)
-            case 7: // Transverse
-                context.translateBy(x: w, y: 0)
-                context.rotate(by: .pi / 2)
-                context.scaleBy(x: 1, y: -1)
-                context.translateBy(x: 0, y: -CGFloat(srcH))
+                context.concatenate(CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: h))
+            case 7: // Transverse (flip across anti-diagonal TR <-> BL)
+                context.concatenate(CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0))
             case 8: // Rotate 90 CCW
-                context.translateBy(x: w, y: 0)
-                context.rotate(by: .pi / 2)
+                context.concatenate(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: w, ty: 0))
             default:
                 break
             }
@@ -142,6 +134,40 @@ public struct PixelBuffer: Equatable, Sendable {
                 i += 4
             }
         }
+    }
+
+    /// Returns a downscaled copy capped at `maxDimension` on the long edge (used to bound live-recording RAM).
+    public func downscaled(maxDimension: Int) -> PixelBuffer {
+        let cap = max(64, maxDimension)
+        let longEdge = max(width, height)
+        guard !isEmpty, longEdge > cap else { return self }
+        let scale = Double(cap) / Double(longEdge)
+        let newW = max(1, Int((Double(width) * scale).rounded()))
+        let newH = max(1, Int((Double(height) * scale).rounded()))
+        guard let cg = makeCGImage(), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return self
+        }
+        let bytesPerRow = newW * 4
+        var outBytes = [UInt8](repeating: 0, count: newH * bytesPerRow)
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        let ok: Bool = outBytes.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                    data: base,
+                    width: newW,
+                    height: newH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: bitmapInfo
+                  ) else { return false }
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: newW, height: newH))
+            return true
+        }
+        guard ok else { return self }
+        Self.unpremultiplyInPlace(&outBytes)
+        return PixelBuffer(width: newW, height: newH, bytes: outBytes)
     }
 
     public func makeCGImage() -> CGImage? {

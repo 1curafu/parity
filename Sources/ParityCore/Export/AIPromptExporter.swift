@@ -35,6 +35,8 @@ public struct DiffExportContext: Equatable, Codable, Sendable {
     public var timeline: TimelineExportInfo?
     public var thresholdDeltaE: Double
     public var diffAmplification: Double
+    public var useCIEDE2000: Bool
+    public var ignoreAntialiasing: Bool
     public var notes: String
 
     public init(
@@ -50,6 +52,8 @@ public struct DiffExportContext: Equatable, Codable, Sendable {
         timeline: TimelineExportInfo? = nil,
         thresholdDeltaE: Double = 2.5,
         diffAmplification: Double = 3.0,
+        useCIEDE2000: Bool = false,
+        ignoreAntialiasing: Bool = false,
         notes: String = ""
     ) {
         self.sourceA = sourceA
@@ -64,6 +68,8 @@ public struct DiffExportContext: Equatable, Codable, Sendable {
         self.timeline = timeline
         self.thresholdDeltaE = thresholdDeltaE.isFinite ? max(0, thresholdDeltaE) : 2.5
         self.diffAmplification = diffAmplification.isFinite ? max(0.5, diffAmplification) : 3.0
+        self.useCIEDE2000 = useCIEDE2000
+        self.ignoreAntialiasing = ignoreAntialiasing
         self.notes = notes
     }
 }
@@ -95,11 +101,21 @@ public enum AIPromptExporter {
         lines.append("## Comparison Context")
         lines.append("- **Reference (A):** \(escapeMD(context.sourceA.displayName)) (`\(context.sourceA.kind.shortTypeLabel)`, \(refSize.formatted))")
         lines.append("- **Live Build (B):** \(escapeMD(context.sourceB.displayName)) (`\(context.sourceB.kind.shortTypeLabel)`, \(buildSize.formatted))")
-        lines.append("- **Device / Target:** \(context.devicePreset.title) (\(context.devicePreset.summary))")
+        let isWebTarget: Bool = {
+            switch (context.sourceA.kind, context.sourceB.kind) {
+            case (.webURL, _), (.htmlFile, _), (_, .webURL), (_, .htmlFile): return true
+            default: return false
+            }
+        }()
+        if isWebTarget {
+            lines.append("- **Web Viewport:** \(context.devicePreset.title) (\(context.devicePreset.summary))")
+        }
+        let metricName = context.useCIEDE2000 ? "ΔE00" : "ΔE"
         lines.append(String(
-            format: "- **Overall Match:** %.2f%% (%.2f%% pixels changed at ΔE ≥ %.1f · mean ΔE %.2f · max ΔE %.1f · PSNR %.1f dB · SSIM %.3f)",
+            format: "- **Overall Match:** %.2f%% (%.2f%% pixels changed at %@ ≥ %.1f · mean ΔE %.2f · max ΔE %.1f · PSNR %.1f dB · MSSIM %.3f)",
             context.globalSummary.matchPercentage,
             context.globalSummary.diffPercentage,
+            metricName,
             context.thresholdDeltaE,
             context.globalSummary.meanDeltaE,
             context.globalSummary.maxDeltaE,
@@ -183,7 +199,10 @@ public enum AIPromptExporter {
                     let tokenB = m.displayColorB
                     let colorDE = m.effectiveColorDriftDeltaE
                     if colorDE >= 2.0 || m.formattedShift == nil {
-                        let tokenLabel = (m.dominantChangedColorA != nil) ? "Changed Color Token" : "Average Color"
+                        let hasNamedToken = (m.tokenNameA != nil || m.tokenNameB != nil)
+                        let tokenLabel = hasNamedToken
+                            ? "Changed Color Token"
+                            : ((m.dominantChangedColorA != nil) ? "Changed Color" : "Average Color")
                         let fmtA = m.tokenNameA.map { "`\(tokenA.displayHex)` (`\(escapeMD($0))`)" } ?? "`\(tokenA.displayHex)`"
                         let fmtB = m.tokenNameB.map { "`\(tokenB.displayHex)` (`\(escapeMD($0))`)" } ?? "`\(tokenB.displayHex)`"
                         lines.append("- **\(tokenLabel):** Reference \(fmtA) → Build \(fmtB) (ΔE \(String(format: "%.1f", colorDE)))")
@@ -211,7 +230,14 @@ public enum AIPromptExporter {
                     }
                 }
                 let trimmedNote = flattenInline(item.note)
-                if !trimmedNote.isEmpty {
+                // Avoid burning LLM tokens by duplicating auto-generated metric boilerplate already listed above.
+                let isRedundantAutoNote = item.metrics != nil && (
+                    trimmedNote.hasPrefix("Shifted ")
+                    || trimmedNote.hasPrefix("Build B element shifted ")
+                    || trimmedNote.hasPrefix("Token ")
+                    || trimmedNote.hasPrefix("Color ")
+                )
+                if !trimmedNote.isEmpty && !isRedundantAutoNote {
                     lines.append("- **Observation:** \(escapeMD(trimmedNote))")
                 }
                 if includeRelativeCropPaths {
@@ -314,10 +340,28 @@ public enum AIPromptExporter {
         return str
     }
 
-    /// Generates a self-contained interactive HTML report (Split / Onion / Heatmap viewer + defect list + 1-click AI prompt copy).
-    public static func renderInteractiveHTML(_ context: DiffExportContext, markdownPrompt: String) -> String {
+    /// Generates a truly standalone interactive HTML report (inline base64 images, direct Split drag,
+    /// Onion, Heatmap, Side-by-Side, wheel/button Zoom & Pan, Light/Dark toggle, per-defect A/B crops,
+    /// and file://-safe 1-click AI prompt copy).
+    public static func renderInteractiveHTML(
+        _ context: DiffExportContext,
+        markdownPrompt: String,
+        embeddedReferencePNG: Data? = nil,
+        embeddedBuildPNG: Data? = nil,
+        embeddedHeatmapPNG: Data? = nil,
+        embeddedCrops: [UUID: (a: Data?, b: Data?)] = [:]
+    ) -> String {
         let refSize = context.sourceA.pixelSize.isEmpty ? context.globalSummary.sizeA : context.sourceA.pixelSize
         let contentSize = context.transform.contentPixelSize(referenceSize: refSize)
+
+        func pngURI(_ data: Data?, fallback: String) -> String {
+            guard let data, !data.isEmpty else { return fallback }
+            return "data:image/png;base64," + data.base64EncodedString()
+        }
+
+        let srcA = pngURI(embeddedReferencePNG, fallback: "full-reference.png")
+        let srcB = pngURI(embeddedBuildPNG, fallback: "full-build.png")
+        let srcDiff = pngURI(embeddedHeatmapPNG, fallback: "full-diff-heatmap.png")
 
         var defectCards = ""
         for item in context.annotations.sorted(by: { $0.index < $1.index }) {
@@ -344,12 +388,19 @@ public enum AIPromptExporter {
                 return String(format: "<span class=\"chip\">WCAG %.1f→%.1f%@</span>", cA, cB, apcaPart)
             }()
             let matchBadge = item.metrics.map { String(format: "<span class=\"chip\">%.0f%% · ΔE %.1f</span>", $0.matchPercentage, $0.meanDeltaE) } ?? ""
+            let cropHTML: String = {
+                guard let pair = embeddedCrops[item.id], (pair.a != nil || pair.b != nil) else { return "" }
+                let thumbA = pair.a.map { "<div class=\"thumb\"><span>A</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"A\"/></div>" } ?? ""
+                let thumbB = pair.b.map { "<div class=\"thumb\"><span>B</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"B\"/></div>" } ?? ""
+                return "<div class=\"crops\">\(thumbA)\(thumbB)</div>"
+            }()
             defectCards += """
             <div class="card" data-idx="\(item.index)" onclick="highlightBox(this,\(item.rect.x),\(item.rect.y),\(item.rect.width),\(item.rect.height))">
               <div class="card-head">
                 <span class="idx" style="background:\(badgeColor)">\(item.index)</span>
                 <span class="title">\(escapeHTML(item.title))</span>
               </div>
+              \(cropHTML)
               <div class="meta">\(shiftBadge)\(radiusBadge)\(tokenBadge)\(wcagBadge)\(matchBadge)<span class="coords">\(escapeHTML(pr.formatted))</span></div>
               <p class="note">\(escapeHTML(item.note))</p>
             </div>
@@ -381,21 +432,29 @@ public enum AIPromptExporter {
           .bars { display:inline-flex; gap:2px; padding:4px 5px; background:var(--card); border:1px solid var(--border); border-radius:6px; }
           .bars span { width:4px; height:12px; border-radius:1.5px; }
           .tabs { display:flex; gap:2px; padding:2px; background:var(--chip); border:1px solid var(--border); border-radius:8px; margin:0 auto; }
-          .tabs button { background:transparent; color:var(--mut); border:0; padding:5px 12px; border-radius:6px; cursor:pointer; font:inherit; font-size:12px; }
+          .tabs button { background:transparent; color:var(--mut); border:0; padding:5px 10px; border-radius:6px; cursor:pointer; font:inherit; font-size:12px; }
           .tabs button.active { background:var(--tab-act); color:var(--txt); font-weight:500; }
           .icon-btn { background:var(--card); color:var(--txt); border:1px solid var(--border); border-radius:6px; padding:5px 9px; font:500 11.5px ui-monospace,monospace; cursor:pointer; }
           .cta { background:var(--cta-bg); color:var(--cta-fg); border:0; border-radius:6px; padding:6px 12px; font-weight:600; font-size:12px; cursor:pointer; }
           .main { flex:1; display:flex; min-height:0; }
           .stage { flex:1; position:relative; display:flex; align-items:center; justify-content:center; padding:20px; overflow:hidden; }
+          .zoom-wrap { transform-origin:center center; transition:transform .04s linear; }
           .frame { position:relative; max-width:100%; max-height:100%; line-height:0; border:1px solid var(--border); border-radius:8px; overflow:hidden; user-select:none; cursor:ew-resize; touch-action:none; }
-          .frame.no-drag { cursor:default; }
-          .frame img { display:block; max-width:100%; max-height:calc(100vh - 120px); object-fit:contain; pointer-events:none; }
+          .frame.pan-ready { cursor:grab; }
+          .frame.panning { cursor:grabbing; }
+          .frame img { display:block; max-width:calc(100vw - 400px); max-height:calc(100vh - 125px); object-fit:contain; pointer-events:none; }
           #imgA, #imgDiff { position:absolute; inset:0; width:100%; height:100%; }
           #imgDiff { display:none; }
+          #sbsWrap { display:none; gap:10px; align-items:center; justify-content:center; }
+          .sbs-pane { position:relative; border:1px solid var(--border); border-radius:8px; overflow:hidden; line-height:0; }
+          .sbs-pane img { display:block; max-width:calc((100vw - 420px) * 0.5); max-height:calc(100vh - 135px); object-fit:contain; pointer-events:none; }
+          .sbs-lbl { position:absolute; top:8px; left:8px; background:var(--pill-bg); border:1px solid var(--border); border-radius:99px; padding:2px 8px; font:600 10px ui-monospace,monospace; }
           #curtain { position:absolute; top:0; bottom:0; left:50%; width:1.5px; background:var(--curtain); pointer-events:none; box-shadow:0 0 0 1px rgba(0,0,0,.22); }
-          #curtain::after { content:"A ⇄ B"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--pill-bg); color:var(--txt); border:1px solid var(--border); border-radius:99px; padding:3px 8px; font:600 9.5px ui-monospace,monospace; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+          #curtain::after { content:"A ↔ B"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--pill-bg); color:var(--txt); border:1px solid var(--border); border-radius:99px; padding:3px 8px; font:600 9.5px ui-monospace,monospace; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.25); }
           #box { position:absolute; border:2px solid #f87171; border-radius:4px; display:none; pointer-events:none; box-shadow:0 0 0 2000px rgba(0,0,0,.18); }
-          .slider-bar { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); background:var(--pill-bg); border:1px solid var(--border); border-radius:99px; padding:6px 14px; display:flex; align-items:center; gap:10px; font-size:11px; color:var(--mut); }
+          .hud-bottom { position:absolute; bottom:14px; left:14px; right:14px; display:flex; align-items:center; justify-content:space-between; pointer-events:none; }
+          .slider-bar, .zoom-bar { pointer-events:auto; background:var(--pill-bg); border:1px solid var(--border); border-radius:99px; padding:5px 12px; display:flex; align-items:center; gap:8px; font-size:11px; color:var(--mut); }
+          .zoom-bar button { background:transparent; border:0; color:var(--txt); cursor:pointer; font:600 12px ui-monospace,monospace; padding:0 4px; }
           aside { width:340px; background:var(--panel); border-left:1px solid var(--border); display:flex; flex-direction:column; overflow:auto; padding:14px; gap:10px; }
           .stat { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; justify-content:space-between; align-items:baseline; }
           .stat .pct { font:600 22px ui-monospace,SFMono-Regular,monospace; color:var(--b); }
@@ -405,6 +464,10 @@ public enum AIPromptExporter {
           .card-head { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
           .idx { color:#fff; font:700 10px ui-monospace,monospace; width:18px; height:18px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
           .title { font-weight:600; font-size:12px; }
+          .crops { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-bottom:6px; }
+          .thumb { position:relative; background:var(--bg); border:1px solid var(--border); border-radius:5px; height:44px; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+          .thumb img { max-width:100%; max-height:100%; object-fit:contain; }
+          .thumb span { position:absolute; top:3px; left:4px; font:700 8px ui-monospace,monospace; color:var(--mut); background:var(--pill-bg); padding:0 4px; border-radius:3px; }
           .meta { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin-bottom:5px; }
           .chip { font:500 10px ui-monospace,monospace; background:var(--chip); padding:2px 6px; border-radius:4px; color:var(--mut); }
           .chip.warn { background:rgba(245,158,11,.15); color:var(--b); }
@@ -421,48 +484,78 @@ public enum AIPromptExporter {
             <button id="tab-split" class="active" onclick="setMode('split')">Split (1)</button>
             <button id="tab-onion" onclick="setMode('onion')">Onion (2)</button>
             <button id="tab-diff" onclick="setMode('diff')">Heatmap (3)</button>
+            <button id="tab-sbs" onclick="setMode('sbs')">Side-by-Side (4)</button>
           </div>
           <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light / Dark theme (T)">Light</button>
           <button class="cta" onclick="copyPrompt(this)">Copy AI Diff Prompt</button>
         </header>
         <div class="main">
-          <div class="stage">
-            <div class="frame" id="frame">
-              <img id="imgB" src="full-build.png" alt="Build B" />
-              <img id="imgA" src="full-reference.png" alt="Reference A" />
-              <img id="imgDiff" src="full-diff-heatmap.png" alt="Heatmap" />
-              <div id="curtain"></div>
-              <div id="box"></div>
+          <div class="stage" id="stage">
+            <div class="zoom-wrap" id="zoomWrap">
+              <div class="frame" id="frame">
+                <img id="imgB" src="\(srcB)" alt="Build B" />
+                <img id="imgA" src="\(srcA)" alt="Reference A" />
+                <img id="imgDiff" src="\(srcDiff)" alt="Heatmap" />
+                <div id="curtain"></div>
+                <div id="box"></div>
+              </div>
+              <div id="sbsWrap">
+                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--a)">A · Reference</span><img src="\(srcA)" alt="Reference A" /></div>
+                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--b)">B · Build</span><img src="\(srcB)" alt="Build B" /></div>
+              </div>
             </div>
-            <div class="slider-bar">
-              <span id="sliderLabel">Split A ⇄ B</span>
-              <input id="slider" type="range" min="0" max="100" value="50" oninput="updateSlider(this.value)" />
-              <span id="sliderVal" style="font-family:ui-monospace,monospace;min-width:30px;text-align:right">50%</span>
+            <div class="hud-bottom">
+              <div class="slider-bar" id="sliderBar">
+                <span id="sliderLabel">Split A ↔ B</span>
+                <input id="slider" type="range" min="0" max="100" value="50" oninput="updateSlider(this.value)" />
+                <span id="sliderVal" style="font-family:ui-monospace,monospace;min-width:30px;text-align:right">50%</span>
+              </div>
+              <div class="zoom-bar">
+                <button onclick="setZoom(zoom / 1.25)" title="Zoom Out (-)">−</button>
+                <span id="zoomVal" style="font-family:ui-monospace,monospace;min-width:36px;text-align:center">100%</span>
+                <button onclick="setZoom(zoom * 1.25)" title="Zoom In (+)">+</button>
+                <button onclick="resetView()" title="Fit (0)">Fit</button>
+              </div>
             </div>
           </div>
           <aside>
             <div class="stat">
               <div><div style="font:600 9px ui-monospace,monospace;color:var(--mut)">PARITY MATCH</div><div class="pct">\(matchText)</div></div>
-              <div class="sub">Mean ΔE \(meanDE)<br/>SSIM \(ssimText)</div>
+              <div class="sub">Mean ΔE \(meanDE)<br/>MSSIM \(ssimText)</div>
             </div>
             \(defectCards)
-            <div class="hint">Drag image to scrub · Keys 1 / 2 / 3 · T theme · Esc clear box</div>
+            <div class="hint">Drag to scrub · Wheel/± zoom · Keys 1-4 · T theme · 0 fit</div>
           </aside>
         </div>
-        <textarea id="promptData" style="display:none">\(escapedPrompt)</textarea>
+        <textarea id="promptData" style="position:fixed;left:-9999px;top:0">\(escapedPrompt)</textarea>
         <script>
-        let mode = 'split', activeCard = null, dragging = false;
-        const frame = document.getElementById('frame');
-        const slider = document.getElementById('slider');
+        let mode = 'split', activeCard = null, draggingSplit = false, panning = false;
+        let zoom = 1, panX = 0, panY = 0, lastX = 0, lastY = 0;
+        const stage = document.getElementById('stage'), zoomWrap = document.getElementById('zoomWrap');
+        const frame = document.getElementById('frame'), sbsWrap = document.getElementById('sbsWrap'), slider = document.getElementById('slider');
+        function applyTransform() {
+          zoomWrap.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+          document.getElementById('zoomVal').textContent = Math.round(zoom * 100) + '%';
+          frame.classList.toggle('pan-ready', mode !== 'split' || zoom > 1.02);
+        }
+        function setZoom(next) {
+          zoom = Math.max(1, Math.min(8, next));
+          if (zoom <= 1.01) { zoom = 1; panX = 0; panY = 0; }
+          applyTransform();
+        }
+        function resetView() { zoom = 1; panX = 0; panY = 0; applyTransform(); }
         function setMode(m) {
           mode = m;
           document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
           document.getElementById('tab-' + m).classList.add('active');
           const a = document.getElementById('imgA'), d = document.getElementById('imgDiff'), c = document.getElementById('curtain'), lbl = document.getElementById('sliderLabel');
-          frame.classList.toggle('no-drag', m !== 'split');
-          if (m === 'split') { d.style.display='none'; a.style.opacity='1'; c.style.display='block'; slider.parentElement.style.display='flex'; lbl.textContent='Split A ⇄ B'; updateSlider(slider.value); }
-          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; slider.parentElement.style.display='flex'; lbl.textContent='Onion Opacity'; updateSlider(slider.value); }
-          else { d.style.display='block'; c.style.display='none'; slider.parentElement.style.display='none'; }
+          const bar = document.getElementById('sliderBar');
+          frame.style.display = (m === 'sbs') ? 'none' : 'block';
+          sbsWrap.style.display = (m === 'sbs') ? 'flex' : 'none';
+          if (m === 'split') { d.style.display='none'; a.style.opacity='1'; c.style.display='block'; bar.style.visibility='visible'; lbl.textContent='Split A ↔ B'; updateSlider(slider.value); }
+          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; bar.style.visibility='visible'; lbl.textContent='Onion Opacity'; updateSlider(slider.value); }
+          else { d.style.display=(m === 'diff' ? 'block' : 'none'); c.style.display='none'; bar.style.visibility='hidden'; }
+          applyTransform();
         }
         function updateSlider(v) {
           const val = Math.max(0, Math.min(100, Number(v)));
@@ -473,18 +566,35 @@ public enum AIPromptExporter {
           else if (mode === 'onion') { a.style.opacity = (1 - val / 100).toFixed(2); }
         }
         function scrubPointer(e) {
-          if (mode !== 'split') return;
           const r = frame.getBoundingClientRect();
           if (r.width <= 0) return;
           let pct = ((e.clientX - r.left) / r.width) * 100;
           if (Math.abs(pct - 50) < 1.2) pct = 50;
           updateSlider(pct);
         }
-        frame.addEventListener('pointerdown', e => { if (mode !== 'split') return; dragging = true; frame.setPointerCapture(e.pointerId); scrubPointer(e); });
-        frame.addEventListener('pointermove', e => { if (dragging) scrubPointer(e); });
-        frame.addEventListener('pointerup', () => { dragging = false; });
-        frame.addEventListener('pointercancel', () => { dragging = false; });
+        stage.addEventListener('wheel', e => {
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+          setZoom(zoom * factor);
+        }, { passive: false });
+        stage.addEventListener('pointerdown', e => {
+          if (e.target.closest('.hud-bottom')) return;
+          if (mode === 'split' && e.target.closest('#frame') && !e.altKey && zoom <= 1.02) {
+            draggingSplit = true; frame.setPointerCapture(e.pointerId); scrubPointer(e);
+          } else if (zoom > 1.01) {
+            panning = true; lastX = e.clientX; lastY = e.clientY; frame.classList.add('panning');
+          } else if (mode === 'split' && e.target.closest('#frame')) {
+            draggingSplit = true; frame.setPointerCapture(e.pointerId); scrubPointer(e);
+          }
+        });
+        window.addEventListener('pointermove', e => {
+          if (draggingSplit) { scrubPointer(e); return; }
+          if (panning) { panX += e.clientX - lastX; panY += e.clientY - lastY; lastX = e.clientX; lastY = e.clientY; applyTransform(); }
+        });
+        window.addEventListener('pointerup', () => { draggingSplit = false; panning = false; frame.classList.remove('panning'); });
+        window.addEventListener('pointercancel', () => { draggingSplit = false; panning = false; frame.classList.remove('panning'); });
         function highlightBox(card, x, y, w, h) {
+          if (mode === 'sbs') setMode('split');
           const b = document.getElementById('box');
           if (activeCard === card) { clearBox(); return; }
           if (activeCard) activeCard.classList.remove('selected');
@@ -501,18 +611,31 @@ public enum AIPromptExporter {
           document.getElementById('themeBtn').textContent = isLight ? 'Light' : 'Dark';
         }
         function copyPrompt(btn) {
-          navigator.clipboard.writeText(document.getElementById('promptData').value);
-          btn.textContent = 'Copied ✓'; setTimeout(() => btn.textContent = 'Copy AI Diff Prompt', 1600);
+          const area = document.getElementById('promptData');
+          const finish = ok => { btn.textContent = ok ? 'Copied ✓' : 'Select & ⌘C'; setTimeout(() => btn.textContent = 'Copy AI Diff Prompt', 1800); };
+          const fallback = () => {
+            try { area.focus(); area.select(); const ok = document.execCommand('copy'); finish(ok); }
+            catch (_) { finish(false); }
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(area.value).then(() => finish(true)).catch(fallback);
+          } else {
+            fallback();
+          }
         }
         window.addEventListener('keydown', e => {
           if (e.metaKey || e.ctrlKey || e.altKey) return;
           if (e.key === '1') setMode('split');
           else if (e.key === '2') setMode('onion');
           else if (e.key === '3') setMode('diff');
+          else if (e.key === '4') setMode('sbs');
+          else if (e.key === '+' || e.key === '=') setZoom(zoom * 1.25);
+          else if (e.key === '-') setZoom(zoom / 1.25);
+          else if (e.key === '0') resetView();
           else if (e.key.toLowerCase() === 't') toggleTheme();
           else if (e.key === 'Escape') clearBox();
         });
-        updateSlider(50);
+        updateSlider(50); applyTransform();
         </script>
         </body>
         </html>
@@ -520,7 +643,7 @@ public enum AIPromptExporter {
     }
 
     /// Writes a complete AI-ready folder bundle containing DIFF_REPORT.md, diff-report.json,
-    /// interactive report.html, full reference/build/heatmap PNGs, and cropped A/B/diff pairs per annotation.
+    /// standalone base64 interactive report.html, full reference/build/heatmap PNGs, and cropped A/B/diff pairs per annotation.
     public static func writeBundle(
         to directoryURL: URL,
         context: DiffExportContext,
@@ -543,24 +666,20 @@ public enum AIPromptExporter {
         try json.write(to: jsonURL, atomically: true, encoding: .utf8)
         exported.append(jsonURL)
 
-        var htmlURL: URL? = nil
-        if includeInteractiveHTML {
-            let html = renderInteractiveHTML(context, markdownPrompt: markdown)
-            let url = directoryURL.appendingPathComponent("report.html")
-            try html.write(to: url, atomically: true, encoding: .utf8)
-            exported.append(url)
-            htmlURL = url
-        }
-
         let refSize = reference?.size ?? context.sourceA.pixelSize
         var heatmapBuffer: PixelBuffer?
         let fullUnit = NormalizedRect(x: 0, y: 0, width: 1, height: 1)
+
+        var fullRefPNG: Data? = nil
+        var fullBuildPNG: Data? = nil
+        var fullHeatmapPNG: Data? = nil
 
         if let reference {
             let alignedFullA = context.transform.trimA.isZero
                 ? reference
                 : (reference.extractAlignedRegion(rect: fullUnit, slot: .reference, referenceSize: refSize, transform: context.transform) ?? reference)
             if let data = alignedFullA.encodePNG() {
+                fullRefPNG = data
                 let url = directoryURL.appendingPathComponent("full-reference.png")
                 try data.write(to: url, options: .atomic)
                 exported.append(url)
@@ -576,6 +695,7 @@ public enum AIPromptExporter {
                 ? (build.extractAlignedRegion(rect: fullUnit, slot: .build, referenceSize: refSize, transform: context.transform) ?? build)
                 : build
             if let data = alignedFullB.encodePNG() {
+                fullBuildPNG = data
                 let url = directoryURL.appendingPathComponent("full-build.png")
                 try data.write(to: url, options: .atomic)
                 exported.append(url)
@@ -588,16 +708,20 @@ public enum AIPromptExporter {
                 thresholdDeltaE: context.thresholdDeltaE,
                 amplification: context.diffAmplification,
                 transform: context.transform,
-                ignoreRegions: context.ignoreRegions
+                ignoreRegions: context.ignoreRegions,
+                ignoreAntialiasing: context.ignoreAntialiasing,
+                useCIEDE2000: context.useCIEDE2000
             )
             heatmapBuffer = heatmap
             if let data = heatmap.encodePNG() {
+                fullHeatmapPNG = data
                 let url = directoryURL.appendingPathComponent("full-diff-heatmap.png")
                 try data.write(to: url, options: .atomic)
                 exported.append(url)
             }
         }
 
+        var embeddedCrops: [UUID: (a: Data?, b: Data?)] = [:]
         if !context.annotations.isEmpty {
             let cropsDir = directoryURL.appendingPathComponent("crops", isDirectory: true)
             try fm.createDirectory(at: cropsDir, withIntermediateDirectories: true)
@@ -605,9 +729,12 @@ public enum AIPromptExporter {
             let sorted = context.annotations.sorted(by: { $0.index < $1.index })
             for (ordinal, item) in sorted.enumerated() {
                 let prefix = cropPrefix(itemIndex: item.index, ordinal: ordinal)
+                var cropAData: Data? = nil
+                var cropBData: Data? = nil
                 if let reference,
                    let cropA = reference.extractAlignedRegion(rect: item.rect, slot: .reference, referenceSize: refSize, transform: context.transform),
                    let png = cropA.encodePNG() {
+                    cropAData = png
                     let url = cropsDir.appendingPathComponent("\(prefix)-reference.png")
                     try png.write(to: url, options: .atomic)
                     exported.append(url)
@@ -615,9 +742,13 @@ public enum AIPromptExporter {
                 if let build,
                    let cropB = build.extractAlignedRegion(rect: item.rect, slot: .build, referenceSize: refSize, transform: context.transform),
                    let png = cropB.encodePNG() {
+                    cropBData = png
                     let url = cropsDir.appendingPathComponent("\(prefix)-build.png")
                     try png.write(to: url, options: .atomic)
                     exported.append(url)
+                }
+                if cropAData != nil || cropBData != nil {
+                    embeddedCrops[item.id] = (cropAData, cropBData)
                 }
                 if let heatmapBuffer, let cropD = heatmapBuffer.cropNormalized(item.rect), let png = cropD.encodePNG() {
                     let url = cropsDir.appendingPathComponent("\(prefix)-diff.png")
@@ -625,6 +756,22 @@ public enum AIPromptExporter {
                     exported.append(url)
                 }
             }
+        }
+
+        var htmlURL: URL? = nil
+        if includeInteractiveHTML {
+            let html = renderInteractiveHTML(
+                context,
+                markdownPrompt: markdown,
+                embeddedReferencePNG: fullRefPNG,
+                embeddedBuildPNG: fullBuildPNG,
+                embeddedHeatmapPNG: fullHeatmapPNG,
+                embeddedCrops: embeddedCrops
+            )
+            let url = directoryURL.appendingPathComponent("report.html")
+            try html.write(to: url, atomically: true, encoding: .utf8)
+            exported.append(url)
+            htmlURL = url
         }
 
         return ExportedBundleResult(

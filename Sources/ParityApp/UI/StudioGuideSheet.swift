@@ -185,21 +185,24 @@ struct StudioGuideSheet: View {
 
             Spacer()
 
-            if viewModel.hasAnySource {
-                Button {
-                    viewModel.showGuide = false
-                } label: {
-                    Text("Back to Studio")
+            Button {
+                viewModel.installCLI()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10.5))
+                    Text("Install CLI")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(ParityTheme.hoverBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6))
+                .foregroundStyle(ParityTheme.textPrimary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(ParityTheme.hoverBG)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             }
+            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6))
+            .help("Symlink bundled 'parity' CLI + MCP server onto your PATH")
 
             Button {
                 viewModel.showGuide = false
@@ -245,7 +248,7 @@ struct StudioGuideSheet: View {
                 tourCard(
                     step: "01",
                     title: "Split Curtain & Auto-Align",
-                    subtitle: "Drag the A ⇄ B curtain below to expose a +6, +4px button shift and color drift.",
+                    subtitle: "Drag the A ↔ B curtain above to expose a +6, +4px button shift and color drift.",
                     accent: ParityTheme.refAccent,
                     actionTitle: "Try Split",
                     shortcut: "1"
@@ -258,7 +261,7 @@ struct StudioGuideSheet: View {
                 tourCard(
                     step: "02",
                     title: "CIE Lab Heatmap & Auto-Scan",
-                    subtitle: "Switch layers below to see how Auto-Scan isolates clusters and extracts exact tokens.",
+                    subtitle: "Switch layers above to see how Auto-Scan isolates clusters and extracts exact tokens.",
                     accent: ParityTheme.statusBad,
                     actionTitle: "Run Auto-Scan",
                     shortcut: "⇧⌘A"
@@ -271,7 +274,7 @@ struct StudioGuideSheet: View {
                 tourCard(
                     step: "03",
                     title: "8× Pixel Loupe & Caliper",
-                    subtitle: "Tap pixels below to inspect exact sRGB #HEX, ΔE, and axis-locked spacing calipers.",
+                    subtitle: "Tap pixels above to inspect exact sRGB #HEX, ΔE, and axis-locked spacing calipers.",
                     accent: ParityTheme.statusGood,
                     actionTitle: "Enable Loupe",
                     shortcut: "Z"
@@ -284,7 +287,7 @@ struct StudioGuideSheet: View {
                 tourCard(
                     step: "04",
                     title: "120Hz Spring & Peak Sync",
-                    subtitle: "Toggle Sync below to lock a 3-frame delayed spring and watch divergence drop.",
+                    subtitle: "Toggle Sync above to lock a 3-frame delayed spring and watch divergence drop.",
                     accent: ParityTheme.buildAccent,
                     actionTitle: "Jump to Peak",
                     shortcut: "Space"
@@ -1330,20 +1333,26 @@ private struct DeltaEOpticalLabCard: View {
             VStack(spacing: 5) {
                 GeometryReader { geo in
                     let w = max(1, geo.size.width)
-                    let maxScale = 60.0
-                    let valFrac = min(max(currentDE / maxScale, 0), 1)
-                    let gateFrac = min(max(threshold / maxScale, 0), 1)
+                    // Unified piecewise perceptual scale: 0 -> 0%, 2.3 -> 25%, 15 -> 62%, 60+ -> 100%
+                    let mapDeltaE: (Double) -> CGFloat = { d in
+                        let clamped = max(0, d)
+                        if clamped <= 2.3 { return CGFloat(clamped / 2.3) * 0.25 }
+                        if clamped <= 15.0 { return 0.25 + CGFloat((clamped - 2.3) / 12.7) * 0.37 }
+                        return min(1.0, 0.62 + CGFloat((clamped - 15.0) / 45.0) * 0.38)
+                    }
+                    let valFrac = mapDeltaE(currentDE)
+                    let gateFrac = mapDeltaE(threshold)
 
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [
-                                        Color.gray.opacity(0.35),
-                                        Color(red: 0.22, green: 0.56, blue: 0.98),
-                                        Color(red: 0.14, green: 0.85, blue: 0.88),
-                                        Color(red: 0.98, green: 0.78, blue: 0.14),
-                                        Color(red: 0.98, green: 0.22, blue: 0.24)
+                                    stops: [
+                                        .init(color: Color.gray.opacity(0.35), location: 0.0),
+                                        .init(color: Color(red: 0.22, green: 0.56, blue: 0.98), location: 0.25),
+                                        .init(color: Color(red: 0.14, green: 0.85, blue: 0.88), location: 0.44),
+                                        .init(color: Color(red: 0.98, green: 0.78, blue: 0.14), location: 0.62),
+                                        .init(color: Color(red: 0.98, green: 0.22, blue: 0.24), location: 1.0)
                                     ],
                                     startPoint: .leading,
                                     endPoint: .trailing
@@ -1367,15 +1376,20 @@ private struct DeltaEOpticalLabCard: View {
                 }
                 .frame(height: 14)
 
-                HStack {
-                    Text("0 · Identical")
-                    Spacer()
-                    Text("2.3 · Human JND")
-                    Spacer()
-                    Text("15 · Wrong Token")
-                    Spacer()
-                    Text("60+ · Critical")
+                GeometryReader { geo in
+                    let w = max(1, geo.size.width)
+                    ZStack(alignment: .leading) {
+                        Text("0 · Identical")
+                            .position(x: 38, y: 6)
+                        Text("2.3 · JND")
+                            .position(x: w * 0.25, y: 6)
+                        Text("15 · Drift")
+                            .position(x: w * 0.62, y: 6)
+                        Text("60+ · Critical")
+                            .position(x: max(w - 42, w * 0.86), y: 6)
+                    }
                 }
+                .frame(height: 12)
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(ParityTheme.textSecondary)
             }
