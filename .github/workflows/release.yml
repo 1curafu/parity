@@ -22,7 +22,7 @@ jobs:
     name: Build Release Parity.app + DMG
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -49,7 +49,7 @@ jobs:
       # with hardened runtime, then run `xcrun notarytool submit --wait`.
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Parity-macOS-Release
           retention-days: 14
