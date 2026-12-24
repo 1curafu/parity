@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  core-and-cli:
+    name: ParityCore Tests & CLI Smoke
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift unit & Metal tests
+        run: swift test
+      - name: Verify headless CLI (demo + tokens + batch + junit)
+        run: |
+          swift run parity --version
+          swift run parity demo --tokens tailwind --out /tmp/parity-ci-demo
+          mkdir -p /tmp/parity-ci-ref /tmp/parity-ci-build
+          cp /tmp/parity-ci-demo/full-reference.png /tmp/parity-ci-ref/deploy.png
+          cp /tmp/parity-ci-demo/full-reference.png /tmp/parity-ci-build/deploy.png
+          swift run parity batch /tmp/parity-ci-ref /tmp/parity-ci-build --format junit --out /tmp/parity-ci-batch
+
+  build-app:
+    name: Build Parity.app
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build Debug Parity.app (with bundled CLI)
+        run: ./scripts/build-app.sh Debug
+      - name: Verify code signature
+        run: codesign --verify --deep --strict .build/Parity.app

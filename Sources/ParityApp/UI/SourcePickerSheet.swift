@@ -1,0 +1,576 @@
+import AppKit
+import ParityCore
+import SwiftUI
+
+struct SourcePickerSheet: View {
+    @Bindable var viewModel: ParityViewModel
+    let slot: SourceSlot
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var pickerTabNS
+    @Namespace private var schemeNS
+
+    @State private var selectedTab: PickerTab = .liveWindow
+    @State private var urlInput: String = "http://localhost:3000"
+    @State private var selectedPreset: DevicePreset = .iphonePro
+    @State private var autoTrimWindow: Bool = true
+    @State private var searchQuery: String = ""
+
+    private let quickLocalURLs = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:8080",
+        "http://localhost:4321"
+    ]
+
+    enum PickerTab: String, CaseIterable, Identifiable {
+        case liveWindow = "Window"
+        case webURL = "URL"
+        case file = "File"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent)
+                        .frame(width: 7, height: 7)
+                    Text("Choose \(slot.label)")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                }
+
+                Spacer()
+
+                HStack(spacing: 2) {
+                    ForEach(PickerTab.allCases) { tab in
+                        let active = selectedTab == tab
+                        Button {
+                            withAnimation(ParityMotion.tab) {
+                                selectedTab = tab
+                                viewModel.pickerErrorMessage = nil
+                            }
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4.5)
+                                .background {
+                                    if active {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(ParityTheme.activePillBG)
+                                            .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                            .matchedGeometryEffect(id: "pickerTabPill", in: pickerTabNS)
+                                    }
+                                }
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 6, active: active))
+                    }
+                }
+                .padding(2)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                .animation(ParityMotion.tab, value: selectedTab)
+
+                Spacer()
+
+                Button {
+                    viewModel.pickerErrorMessage = nil
+                    viewModel.pickingSlot = nil
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 12))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 6, scaleAmount: 0.95))
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(ParityTheme.chromeBG)
+
+            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+
+            if let err = viewModel.pickerErrorMessage {
+                HStack(spacing: 8) {
+                    Circle().fill(ParityTheme.statusBad).frame(width: 6, height: 6)
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        viewModel.pickerErrorMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.88))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ParityTheme.statusBad.opacity(colorScheme == .light ? 0.08 : 0.14))
+
+                Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+            }
+
+            Group {
+                switch selectedTab {
+                case .liveWindow:
+                    liveWindowTab
+                case .webURL:
+                    webURLTab
+                case .file:
+                    localFileTab
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ParityTheme.panelBG)
+        }
+        .frame(width: 560, height: 470)
+        .onAppear {
+            viewModel.pickerErrorMessage = nil
+            if let preferred = viewModel.preferredPickerTab {
+                switch preferred {
+                case 0: selectedTab = .liveWindow
+                case 1: selectedTab = .webURL
+                case 2: selectedTab = .file
+                default: break
+                }
+                viewModel.preferredPickerTab = nil
+            }
+        }
+        .task {
+            selectedPreset = viewModel.devicePreset
+            await viewModel.refreshWindows()
+        }
+    }
+
+    private var liveWindowTab: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                    TextField("Filter Simulator, Browser, Xcode, Figma…", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                Toggle("Auto-Trim", isOn: $autoTrimWindow)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.checkbox)
+
+                Button {
+                    Task { await viewModel.refreshWindows() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(ParityTheme.hoverBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, scaleAmount: 0.91))
+                .accessibilityLabel("Refresh Window List")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+
+            if viewModel.isRefreshingWindows {
+                Spacer()
+                VStack(spacing: 10) {
+                    ParityDualBarLoader(barWidth: 5, barHeight: 16, spacing: 4, amplitude: 3)
+                    Text("Scanning open windows…")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                }
+                Spacer()
+            } else if filteredWindows.isEmpty {
+                Spacer()
+                if !viewModel.availableWindows.isEmpty && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(spacing: 8) {
+                        Text("No windows matching \"\(searchQuery)\"")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Text("Clear Search")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background(ParityTheme.hoverBG)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6))
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Text("Screen Recording permission required")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                        Text("Grant Parity access in System Settings → Privacy & Security → Screen & System Audio Recording, then refresh.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 370)
+
+                        HStack(spacing: 8) {
+                            Button {
+                                ScreenCaptureManager.openScreenRecordingSettings()
+                            } label: {
+                                Text("Open System Settings")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(ParityTheme.primaryActionInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(ParityTheme.primaryActionFill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 6))
+
+                            Button {
+                                Task { await viewModel.refreshWindows() }
+                            } label: {
+                                Text("Refresh")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(ParityTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(ParityTheme.hoverBG)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6))
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filteredWindows) { window in
+                            Button {
+                                Task {
+                                    await viewModel.selectLiveWindow(window, for: slot, autoTrim: autoTrimWindow)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    windowAppIcon(for: window)
+
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(window.appName)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(ParityTheme.textPrimary)
+                                        if !window.title.isEmpty {
+                                            Text(window.title)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(ParityTheme.textSecondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+
+                                    Spacer()
+
+                                    Text(window.size.formatted)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(ParityTheme.textTertiary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(
+                                kind: .listRow,
+                                cornerRadius: 0,
+                                accent: slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent
+                            ))
+
+                            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.leading, 46)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func windowAppIcon(for window: CapturableWindowInfo) -> some View {
+        if let appIcon = NSRunningApplication(processIdentifier: window.processID)?.icon {
+            Image(nsImage: appIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 20, height: 20)
+        } else {
+            Image(systemName: iconForWindow(window))
+                .font(.system(size: 13))
+                .foregroundStyle(window.isDeveloperPriority ? ParityTheme.textPrimary : ParityTheme.textTertiary)
+                .frame(width: 20, height: 20)
+        }
+    }
+
+    private var filteredWindows: [CapturableWindowInfo] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return viewModel.availableWindows }
+        return viewModel.availableWindows.filter {
+            $0.appName.lowercased().contains(q) || $0.title.lowercased().contains(q)
+        }
+    }
+
+    private func iconForWindow(_ w: CapturableWindowInfo) -> String {
+        let b = w.bundleIdentifier.lowercased()
+        let a = w.appName.lowercased()
+        if b.contains("iphonesimulator") || a == "simulator" { return "iphone" }
+        if a.contains("emulator") || a.contains("qemu") { return "smartphone" }
+        if b.contains("safari") || b.contains("chrome") || b.contains("arc") { return "globe" }
+        if a.contains("blender") { return "cube.transparent" }
+        return "macwindow"
+    }
+
+    private func submitWebCapture() {
+        Task {
+            await viewModel.loadWebURL(
+                urlInput,
+                for: slot,
+                preset: selectedPreset,
+                fullPage: viewModel.webFullPage,
+                darkMode: viewModel.webDarkMode
+            )
+        }
+    }
+
+    private var webURLTab: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("URL")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                TextField("http://localhost:3000", text: $urlInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .padding(9)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .onSubmit {
+                        submitWebCapture()
+                    }
+
+                HStack(spacing: 5) {
+                    ForEach(quickLocalURLs, id: \.self) { quick in
+                        let label = quick.replacingOccurrences(of: "http://", with: "")
+                        Button {
+                            urlInput = quick
+                        } label: {
+                            Text(label)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(urlInput == quick ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(urlInput == quick ? ParityTheme.activePillBG : ParityTheme.subtleFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, scaleAmount: 0.96))
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Viewport")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    ForEach(DevicePreset.allCases.filter { $0 != .custom }) { preset in
+                        let active = selectedPreset == preset
+                        Button {
+                            selectedPreset = preset
+                        } label: {
+                            HStack {
+                                Text(preset.title)
+                                    .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(ParityTheme.textPrimary)
+                                Spacer()
+                                Text(preset.summary)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7.5)
+                            .background(active ? ParityTheme.activePillBG : ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(active ? ParityTheme.strongHairline : ParityTheme.hairline, lineWidth: 0.5)
+                            )
+                            .animation(ParityMotion.micro, value: active)
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(
+                            kind: .surface,
+                            cornerRadius: 7,
+                            accent: slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent,
+                            scaleAmount: 0.975
+                        ))
+                    }
+                }
+            }
+
+            HStack(spacing: 14) {
+                Toggle("Full-page scroll", isOn: $viewModel.webFullPage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.checkbox)
+
+                Toggle("Reduced motion", isOn: $viewModel.emulateReducedMotion)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.checkbox)
+
+                Spacer()
+
+                HStack(spacing: 2) {
+                    schemeButton(label: "Auto", value: nil)
+                    schemeButton(label: "Light", value: false)
+                    schemeButton(label: "Dark", value: true)
+                }
+                .padding(2)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+            }
+
+            Spacer()
+
+            Button {
+                submitWebCapture()
+            } label: {
+                Text("Capture Webpage")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(ParityTheme.primaryActionInk)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(ParityTheme.primaryActionFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7))
+        }
+        .padding(18)
+    }
+
+    private func schemeButton(label: String, value: Bool?) -> some View {
+        let active = viewModel.webDarkMode == value
+        return Button {
+            withAnimation(ParityMotion.tab) {
+                viewModel.webDarkMode = value
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 10, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(ParityTheme.activePillBG)
+                            .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1, y: 0.5)
+                            .matchedGeometryEffect(id: "webSchemePill", in: schemeNS)
+                    }
+                }
+        }
+        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4.5, active: active))
+    }
+
+    private var localFileTab: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Text("Image, HTML prototype, animated GIF, or MP4/MOV video")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(ParityTheme.textPrimary)
+            Text("Drag & drop files, browser URLs, or images directly onto the left (A) or right (B) half of the canvas anytime.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(ParityTheme.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.pickingSlot = nil
+                    viewModel.presentFilePanel(for: slot)
+                } label: {
+                    Text("Choose File…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ParityTheme.primaryActionInk)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(ParityTheme.primaryActionFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7))
+
+                Button {
+                    viewModel.pasteFromClipboard(to: slot)
+                } label: {
+                    Text("Paste Clipboard (\(slot == .reference ? "⌘V" : "⇧⌘V"))")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(ParityTheme.hoverBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(ParityTactileButtonStyle(
+                    kind: .surface,
+                    cornerRadius: 7,
+                    accent: slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent
+                ))
+
+                Button {
+                    viewModel.pickingSlot = nil
+                    viewModel.loadDemoPair()
+                } label: {
+                    Text("Try Demo")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7))
+            }
+            Spacer()
+        }
+        .padding(20)
+    }
+}

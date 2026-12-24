@@ -1,0 +1,34 @@
+name: Feature Request
+description: Propose a new comparison mode, analysis metric, export format, or workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: What design/dev QA task is currently slow, manual, or missing in Parity?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd like this to work in Parity.app or the `parity` CLI.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Comparison Modes & Metal Shaders
+        - Auto-Scan / Diff Engine / Design Tokens
+        - Motion & Animation QA
+        - Exports & AI Prompts (Markdown / HTML / SARIF / JUnit / GIF)
+        - Headless CLI & CI Integration
+        - macOS UX & Shortcuts
+    validations:
+      required: true

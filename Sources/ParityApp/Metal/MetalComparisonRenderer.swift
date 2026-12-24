@@ -1,0 +1,522 @@
+import CoreVideo
+import Foundation
+import Metal
+import MetalKit
+import ParityCore
+import QuartzCore
+
+struct ParityGPUUniforms {
+    var viewportSize: SIMD2<Float>
+    var texASize: SIMD2<Float>
+    var texBSize: SIMD2<Float>
+    var fittedOrigin: SIMD2<Float>
+    var fittedSize: SIMD2<Float>
+    var buildOffsetNorm: SIMD2<Float>
+    var trimA: SIMD4<Float>
+    var trimB: SIMD4<Float>
+    var splitPosition: Float
+    var onionOpacity: Float
+    var diffThreshold: Float
+    var diffAmplification: Float
+    var buildScale: Float
+    var flickerShowB: Float
+    var mode: UInt32
+    var splitHorizontal: UInt32
+    var onionDifference: UInt32
+    var flickerEnabled: UInt32
+    var hasTexA: UInt32
+    var hasTexB: UInt32
+    var zoom: Float
+    var isPremultipliedA: UInt32
+    var isPremultipliedB: UInt32
+    var isLightMode: UInt32
+    var backdropMode: UInt32
+    var colorBlindMode: UInt32
+    var backingScale: Float
+    var _pad0: Float = 0
+}
+
+/// 120Hz Apple Silicon Metal renderer for all Parity comparison modes.
+/// Uses ping-pong CPU texture ring buffers (zero GPU/CPU tearing), periodic CVMetalTextureCacheFlush,
+/// monotonic Flicker clock, and on-demand redraw support (0% idle GPU usage).
+@MainActor
+final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
+    let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let pipelineState: MTLRenderPipelineState
+    private let shaderLibrary: MTLLibrary
+    private var cachedOffscreenPipeline: MTLRenderPipelineState?
+    private var textureCache: CVMetalTextureCache?
+    private let fallbackTexture: MTLTexture
+    private var liveUploadCounter: Int = 0
+
+    weak var attachedView: MTKView?
+
+    /// Display-synced 120Hz callback invoked on MainActor right before each Metal frame encodes uniforms.
+    var onBeforeDraw: ((CFTimeInterval) -> Void)?
+
+    // Ping-pong CPU texture pairs prevent CPU writes from racing with an in-flight GPU frame.
+    private var ringA: [MTLTexture?] = [nil, nil]
+    private var ringB: [MTLTexture?] = [nil, nil]
+    private var ringIndexA: Int = 0
+    private var ringIndexB: Int = 0
+
+    private(set) var textureA: MTLTexture?
+    private(set) var textureB: MTLTexture?
+    private var cvTextureRefA: CVMetalTexture?
+    private var cvTextureRefB: CVMetalTexture?
+
+    var mode: ComparisonMode = .split
+    var transform: ViewportTransform = .identity
+    var onionOpacity: Double = 0.5
+    var onionStyle: OnionBlendStyle = .normal
+    var diffThreshold: Double = 2.5
+    var diffAmplification: Double = 3.0
+    var flickerEnabled: Bool = false
+    var flickerHz: Double = 4.0
+    var isLightMode: Bool = false
+    var backdropMode: CanvasBackdrop = .auto
+    var colorBlindMode: ColorBlindnessMode = .none
+
+    private var startTime: CFTimeInterval = CACurrentMediaTime()
+
+    override init() {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else {
+            fatalError("Parity requires a Metal-capable Mac.")
+        }
+        self.device = device
+        self.commandQueue = queue
+
+        CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &self.textureCache)
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: 1,
+            height: 1,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        let dummy = device.makeTexture(descriptor: desc)!
+        var zeroPixel: [UInt8] = [0, 0, 0, 0]
+        dummy.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zeroPixel, bytesPerRow: 4)
+        self.fallbackTexture = dummy
+
+        let library: MTLLibrary
+        if let defaultLib = device.makeDefaultLibrary(),
+           defaultLib.makeFunction(name: "parityVertex") != nil {
+            library = defaultLib
+        } else {
+            let shaderSource: String
+            if let shaderURL = Bundle.main.url(forResource: "ParityShaders", withExtension: "msl"),
+               let loaded = try? String(contentsOf: shaderURL, encoding: .utf8) {
+                shaderSource = loaded
+            } else {
+                shaderSource = Self.fallbackMSLSource
+            }
+            let compileOptions = MTLCompileOptions()
+            compileOptions.mathMode = .safe
+            do {
+                library = try device.makeLibrary(source: shaderSource, options: compileOptions)
+            } catch {
+                fatalError("Failed to compile Parity Metal shaders: \(error)")
+            }
+        }
+
+        self.shaderLibrary = library
+
+        let pipelineDesc = MTLRenderPipelineDescriptor()
+        pipelineDesc.vertexFunction = library.makeFunction(name: "parityVertex")
+        pipelineDesc.fragmentFunction = library.makeFunction(name: "parityFragment")
+        pipelineDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+
+        do {
+            self.pipelineState = try device.makeRenderPipelineState(descriptor: pipelineDesc)
+        } catch {
+            fatalError("Failed to create Parity render pipeline state: \(error)")
+        }
+
+        super.init()
+    }
+
+    func setContinuousRendering(_ continuous: Bool) {
+        guard let view = attachedView else { return }
+        if continuous {
+            view.enableSetNeedsDisplay = false
+            view.isPaused = false
+        } else {
+            view.isPaused = true
+            view.enableSetNeedsDisplay = true
+            view.setNeedsDisplay(view.bounds)
+        }
+    }
+
+    func requestRedraw() {
+        guard let view = attachedView else { return }
+        if view.isPaused {
+            view.setNeedsDisplay(view.bounds)
+        }
+    }
+
+    func upload(pixelBuffer: PixelBuffer, to slot: SourceSlot) {
+        guard !pixelBuffer.isEmpty else {
+            clear(slot: slot)
+            return
+        }
+        // Clamp oversized assets safely under Apple Silicon 16384px Metal texture limit.
+        let safeBuf: PixelBuffer
+        if pixelBuffer.width > 16384 || pixelBuffer.height > 16384 {
+            let scale = 16384.0 / Double(max(pixelBuffer.width, pixelBuffer.height))
+            let nw = max(1, Int((Double(pixelBuffer.width) * scale).rounded()))
+            let nh = max(1, Int((Double(pixelBuffer.height) * scale).rounded()))
+            if let cg = pixelBuffer.makeCGImage(),
+               let resized = Self.downscaleCGImage(cg, width: nw, height: nh),
+               let downBuf = PixelBuffer.from(cgImage: resized) {
+                safeBuf = downBuf
+            } else {
+                return
+            }
+        } else {
+            safeBuf = pixelBuffer
+        }
+
+        let nextIdx = (slot == .reference) ? ((ringIndexA + 1) & 1) : ((ringIndexB + 1) & 1)
+        let candidate = (slot == .reference) ? ringA[nextIdx] : ringB[nextIdx]
+        let texture: MTLTexture
+        if let candidate,
+           candidate.width == safeBuf.width,
+           candidate.height == safeBuf.height,
+           candidate.pixelFormat == .rgba8Unorm {
+            texture = candidate
+        } else {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba8Unorm,
+                width: safeBuf.width,
+                height: safeBuf.height,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            desc.storageMode = .shared
+            guard let created = device.makeTexture(descriptor: desc) else { return }
+            texture = created
+        }
+
+        safeBuf.bytes.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress else { return }
+            texture.replace(
+                region: MTLRegionMake2D(0, 0, safeBuf.width, safeBuf.height),
+                mipmapLevel: 0,
+                withBytes: ptr,
+                bytesPerRow: safeBuf.bytesPerRow
+            )
+        }
+
+        switch slot {
+        case .reference:
+            ringIndexA = nextIdx
+            ringA[nextIdx] = texture
+            cvTextureRefA = nil
+            textureA = texture
+        case .build:
+            ringIndexB = nextIdx
+            ringB[nextIdx] = texture
+            cvTextureRefB = nil
+            textureB = texture
+        }
+        requestRedraw()
+    }
+
+    /// Zero-copy live frame upload from ScreenCaptureKit BGRA CVPixelBuffer.
+    func upload(cvPixelBuffer: CVPixelBuffer, to slot: SourceSlot) {
+        guard let cache = textureCache else { return }
+        let width = CVPixelBufferGetWidth(cvPixelBuffer)
+        let height = CVPixelBufferGetHeight(cvPixelBuffer)
+        guard width > 0, height > 0 else { return }
+
+        var cvTexOut: CVMetalTexture?
+        let status = CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault,
+            cache,
+            cvPixelBuffer,
+            nil,
+            .bgra8Unorm,
+            width,
+            height,
+            0,
+            &cvTexOut
+        )
+        guard status == kCVReturnSuccess,
+              let cvTex = cvTexOut,
+              let metalTex = CVMetalTextureGetTexture(cvTex) else {
+            return
+        }
+
+        switch slot {
+        case .reference:
+            cvTextureRefA = cvTex
+            textureA = metalTex
+        case .build:
+            cvTextureRefB = cvTex
+            textureB = metalTex
+        }
+
+        liveUploadCounter += 1
+        if liveUploadCounter >= 24 {
+            liveUploadCounter = 0
+            CVMetalTextureCacheFlush(cache, 0)
+        }
+        requestRedraw()
+    }
+
+    func clear(slot: SourceSlot) {
+        switch slot {
+        case .reference:
+            cvTextureRefA = nil
+            textureA = nil
+            ringA = [nil, nil]
+        case .build:
+            cvTextureRefB = nil
+            textureB = nil
+            ringB = [nil, nil]
+        }
+        if let cache = textureCache {
+            CVMetalTextureCacheFlush(cache, 0)
+        }
+        requestRedraw()
+    }
+
+    var referenceAspectRatio: Double {
+        if let a = textureA, a.height > 0 {
+            let trimmedW = Double(a.width) * transform.trimA.activeWidth
+            let trimmedH = Double(a.height) * transform.trimA.activeHeight
+            return trimmedW / max(1.0, trimmedH)
+        }
+        if let b = textureB, b.height > 0 {
+            let trimmedW = Double(b.width) * transform.trimB.activeWidth
+            let trimmedH = Double(b.height) * transform.trimB.activeHeight
+            return trimmedW / max(1.0, trimmedH)
+        }
+        return 16.0 / 10.0
+    }
+
+    private func currentFlickerShowB() -> Float {
+        let elapsed = max(0, CACurrentMediaTime() - startTime)
+        let phase = Int(floor(elapsed * max(0.5, flickerHz) * 2.0))
+        return (phase & 1) == 1 ? 1.0 : 0.0
+    }
+
+    private func makeUniforms(drawableW: Double, drawableH: Double, backingScale: Float, flickerShowB: Float) -> ParityGPUUniforms {
+        let fitted = transform.fittedImageRect(
+            viewportSize: SIMD2<Double>(drawableW, drawableH),
+            imageAspect: referenceAspectRatio,
+            sideBySide: mode == .sideBySide
+        )
+
+        // When only Build B is loaded, use Build B dimensions as reference base so 1px nudges don't explode offscreen.
+        let baseTex = textureA ?? textureB
+        let texAW = Float(textureA?.width ?? baseTex?.width ?? 1)
+        let texAH = Float(textureA?.height ?? baseTex?.height ?? 1)
+        let texBW = Float(textureB?.width ?? 1)
+        let texBH = Float(textureB?.height ?? 1)
+
+        let refSize = PixelSize(width: Int(texAW), height: Int(texAH))
+        let contentSize = transform.contentPixelSize(referenceSize: refSize)
+        let offsetNorm = SIMD2<Float>(
+            Float(transform.buildOffsetPixels.x) / Float(max(1, contentSize.width)),
+            Float(transform.buildOffsetPixels.y) / Float(max(1, contentSize.height))
+        )
+
+        return ParityGPUUniforms(
+            viewportSize: SIMD2<Float>(Float(drawableW), Float(drawableH)),
+            texASize: SIMD2<Float>(texAW, texAH),
+            texBSize: SIMD2<Float>(texBW, texBH),
+            fittedOrigin: SIMD2<Float>(Float(fitted.x), Float(fitted.y)),
+            fittedSize: SIMD2<Float>(Float(fitted.width), Float(fitted.height)),
+            buildOffsetNorm: offsetNorm,
+            trimA: SIMD4<Float>(
+                Float(transform.trimA.left),
+                Float(transform.trimA.top),
+                Float(transform.trimA.activeWidth),
+                Float(transform.trimA.activeHeight)
+            ),
+            trimB: SIMD4<Float>(
+                Float(transform.trimB.left),
+                Float(transform.trimB.top),
+                Float(transform.trimB.activeWidth),
+                Float(transform.trimB.activeHeight)
+            ),
+            splitPosition: Float(transform.splitPosition),
+            onionOpacity: Float(onionOpacity),
+            diffThreshold: Float(diffThreshold),
+            diffAmplification: Float(diffAmplification),
+            buildScale: Float(transform.buildScale),
+            flickerShowB: flickerShowB,
+            mode: mode.shaderModeIndex,
+            splitHorizontal: transform.splitOrientation == .horizontal ? 1 : 0,
+            onionDifference: onionStyle == .difference ? 1 : 0,
+            flickerEnabled: flickerEnabled ? 1 : 0,
+            hasTexA: textureA != nil ? 1 : 0,
+            hasTexB: textureB != nil ? 1 : 0,
+            zoom: Float(transform.zoom),
+            isPremultipliedA: cvTextureRefA != nil ? 1 : 0,
+            isPremultipliedB: cvTextureRefB != nil ? 1 : 0,
+            isLightMode: isLightMode ? 1 : 0,
+            backdropMode: backdropMode.shaderIndex,
+            colorBlindMode: colorBlindMode.shaderIndex,
+            backingScale: max(1.0, backingScale)
+        )
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        requestRedraw()
+    }
+
+    func draw(in view: MTKView) {
+        onBeforeDraw?(CACurrentMediaTime())
+
+        guard let drawable = view.currentDrawable,
+              let passDesc = view.currentRenderPassDescriptor,
+              let commandBuffer = commandQueue.makeCommandBuffer(),
+              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) else {
+            return
+        }
+
+        let drawableW = max(1.0, Double(view.drawableSize.width))
+        let drawableH = max(1.0, Double(view.drawableSize.height))
+        let scale = Float(view.window?.backingScaleFactor ?? 2.0)
+
+        var uniforms = makeUniforms(
+            drawableW: drawableW,
+            drawableH: drawableH,
+            backingScale: scale,
+            flickerShowB: currentFlickerShowB()
+        )
+
+        encoder.setRenderPipelineState(pipelineState)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
+        encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+    }
+
+    /// Renders the exact current Metal comparison shader offscreen into a CGImage
+    /// for PNG exports, animated GIF/MP4 recording, and visual QA snapshots.
+    func renderOffscreenCGImage(pixelWidth: Int, pixelHeight: Int, backingScale: Float = 2.0) -> CGImage? {
+        let clampedW = min(max(pixelWidth, 1), 8192)
+        let clampedH = min(max(pixelHeight, 1), 8192)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: clampedW,
+            height: clampedH,
+            mipmapped: false
+        )
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        guard let target = device.makeTexture(descriptor: desc),
+              let commandBuffer = commandQueue.makeCommandBuffer() else {
+            return nil
+        }
+
+        let passDesc = MTLRenderPassDescriptor()
+        passDesc.colorAttachments[0].texture = target
+        passDesc.colorAttachments[0].loadAction = .clear
+        let bg: (Double, Double, Double) = isLightMode ? (0.949, 0.953, 0.965) : (0.051, 0.054, 0.060)
+        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: bg.0, green: bg.1, blue: bg.2, alpha: 1.0)
+        passDesc.colorAttachments[0].storeAction = .store
+
+        let offscreenPipeline: MTLRenderPipelineState
+        if let cached = cachedOffscreenPipeline {
+            offscreenPipeline = cached
+        } else {
+            let offscreenDesc = MTLRenderPipelineDescriptor()
+            offscreenDesc.vertexFunction = shaderLibrary.makeFunction(name: "parityVertex")
+            offscreenDesc.fragmentFunction = shaderLibrary.makeFunction(name: "parityFragment")
+            offscreenDesc.colorAttachments[0].pixelFormat = .rgba8Unorm
+            guard let created = try? device.makeRenderPipelineState(descriptor: offscreenDesc) else {
+                return nil
+            }
+            cachedOffscreenPipeline = created
+            offscreenPipeline = created
+        }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) else {
+            return nil
+        }
+
+        var uniforms = makeUniforms(
+            drawableW: Double(clampedW),
+            drawableH: Double(clampedH),
+            backingScale: backingScale,
+            flickerShowB: currentFlickerShowB()
+        )
+
+        encoder.setRenderPipelineState(offscreenPipeline)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
+        encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+
+        var bytes = [UInt8](repeating: 0, count: clampedW * clampedH * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            target.getBytes(raw.baseAddress!, bytesPerRow: clampedW * 4, from: MTLRegionMake2D(0, 0, clampedW, clampedH), mipmapLevel: 0)
+        }
+        return PixelBuffer(width: clampedW, height: clampedH, bytes: bytes).makeCGImage()
+    }
+
+    private static func downscaleCGImage(_ cg: CGImage, width: Int, height: Int) -> CGImage? {
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: cs,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
+
+    private static let fallbackMSLSource: String = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct VertexOut { float4 position [[position]]; float2 uv; };
+    struct ParityUniforms {
+        float2 viewportSize; float2 texASize; float2 texBSize;
+        float2 fittedOrigin; float2 fittedSize; float2 buildOffsetNorm;
+        float4 trimA; float4 trimB;
+        float splitPosition; float onionOpacity; float diffThreshold; float diffAmplification;
+        float buildScale; float flickerShowB;
+        uint mode; uint splitHorizontal; uint onionDifference; uint flickerEnabled;
+        uint hasTexA; uint hasTexB; float zoom;
+        uint isPremultipliedA; uint isPremultipliedB; uint isLightMode;
+        uint backdropMode; uint colorBlindMode; float backingScale; float _pad0;
+    };
+    vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
+        float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
+        VertexOut o; o.position = float4(p[vid], 0, 1);
+        o.uv = float2((p[vid].x + 1)*0.5, 1 - (p[vid].y + 1)*0.5);
+        return o;
+    }
+    fragment float4 parityFragment(VertexOut in [[stage_in]], constant ParityUniforms &u [[buffer(0)]],
+                                   texture2d<float> texA [[texture(0)]], texture2d<float> texB [[texture(1)]]) {
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 c = (in.uv - u.fittedOrigin) / max(u.fittedSize, float2(1e-5));
+        if (c.x < 0 || c.x > 1 || c.y < 0 || c.y > 1) return float4(0.05, 0.055, 0.07, 1);
+        float4 a = u.hasTexA ? texA.sample(s, u.trimA.xy + c * u.trimA.zw) : float4(0);
+        float4 b = u.hasTexB ? texB.sample(s, u.trimB.xy + (c - u.buildOffsetNorm) * u.trimB.zw) : float4(0);
+        return (in.uv.x < u.splitPosition) ? a : b;
+    }
+    """
+}

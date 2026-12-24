@@ -1,0 +1,57 @@
+name: Bug Report
+description: Report a visual diff bug, capture issue, GPU artifact, or CLI problem
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Parity**! Please include enough details so we can reproduce the issue locally.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Parity and load Reference A (...) and Build B (...)
+        2. Switch to Diff Heatmap / run Auto-Scan / run `parity diff ...`
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Parity.app (UI / Viewport / Metal)
+        - ScreenCaptureKit / Live Window Capture
+        - Web Prototype (WKWebView)
+        - Motion Scrubber / Video / GIF
+        - ParityCore Diff Engine (ΔE / SSIM / Auto-Scan / Tokens)
+        - Headless CLI (`parity diff` / `parity batch`)
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: macOS version, Mac chip (e.g. M3 Pro), Xcode version, Parity commit/version
+      placeholder: "macOS 15.3 · Apple M3 Pro · Xcode 16.2 · Parity 1.0.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots, logs, or sample inputs
+      description: Optional screenshots, CLI output, or minimal PNGs/tokens JSON to reproduce.

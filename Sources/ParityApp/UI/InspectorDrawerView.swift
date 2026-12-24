@@ -1,0 +1,1297 @@
+import AppKit
+import ParityCore
+import SwiftUI
+
+/// Minimalist, flat hairline Inspector drawer with Auto-Scan Defects, Vision OCR diffs,
+/// Ignore Masks, Caliper Measurements, Component Checklist, Spatial Auto-Align,
+/// Canvas Backdrop, and Color-Blindness accessibility simulation.
+struct InspectorDrawerView: View {
+    @Bindable var viewModel: ParityViewModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var inspectorTabNS
+    @Namespace private var onionBlendNS
+    @Namespace private var themeNS
+    @Namespace private var backdropNS
+    @State private var newComponentName: String = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            tabHeader
+
+            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    switch viewModel.inspectorTab {
+                    case .issues:
+                        inspectContent
+                    case .controls:
+                        tuneContent
+                    }
+                }
+            }
+
+            if viewModel.inspectorTab == .issues {
+                Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+                stickyExportFooter
+            }
+        }
+        .background(ParityTheme.panelBG)
+    }
+
+    private var tabHeader: some View {
+        HStack(spacing: 4) {
+            tabButton(.issues, label: "Inspect")
+            tabButton(.controls, label: "Tune")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(ParityTheme.chromeBG)
+        .animation(ParityMotion.tab, value: viewModel.inspectorTab)
+    }
+
+    private func tabButton(_ tab: InspectorTab, label: String) -> some View {
+        let active = viewModel.inspectorTab == tab
+        return Button {
+            withAnimation(ParityMotion.tab) {
+                viewModel.inspectorTab = tab
+            }
+        } label: {
+            Text(label)
+                .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(ParityTheme.activePillBG)
+                            .shadow(color: colorScheme == .light ? .black.opacity(0.07) : .clear, radius: 2, y: 1)
+                            .matchedGeometryEffect(id: "inspectorTabPill", in: inspectorTabNS)
+                    }
+                }
+        }
+        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 6, active: active))
+    }
+
+    // MARK: - Inspect Tab
+
+    @ViewBuilder
+    private var inspectContent: some View {
+        let hasPair = viewModel.hasBothSources
+        let summary = viewModel.globalSummary
+        let matchPct = summary.matchPercentage
+        let matchTint = hasPair ? ParityTheme.matchColor(matchPct) : ParityTheme.textTertiary
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("PARITY MATCH")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                        .tracking(0.6)
+                    Text(hasPair ? String(format: "%.2f%%", matchPct) : "—")
+                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(matchTint)
+                }
+                Spacer()
+                if hasPair {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(String(format: "ΔE %.2f · SSIM %.3f", summary.meanDeltaE, summary.ssim))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                        Text(summary.psnr < 99.0
+                             ? String(format: "Max %.1f · PSNR %.1f dB", summary.maxDeltaE, summary.psnr)
+                             : "Exact · PSNR 99.9 dB")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                    }
+                } else {
+                    Text("Attach A & B")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                }
+            }
+
+            // Live color-coded parity gauge bar
+            GeometryReader { barGeo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(ParityTheme.subtleFill)
+                    if hasPair {
+                        Capsule()
+                            .fill(matchTint)
+                            .frame(width: max(6, barGeo.size.width * CGFloat(min(max(matchPct, 0), 100) / 100.0)))
+                            .animation(ParityMotion.panel, value: matchPct)
+                    }
+                }
+            }
+            .frame(height: 4.5)
+
+            if hasPair && (summary.ignoredPixels > 0 || viewModel.ignoreAntialiasing) {
+                HStack(spacing: 6) {
+                    if !viewModel.ignoreRegions.isEmpty {
+                        Text("\(viewModel.ignoreRegions.count) mask\(viewModel.ignoreRegions.count == 1 ? "" : "s") active")
+                    }
+                    if viewModel.ignoreAntialiasing {
+                        Text("AA filtered")
+                    }
+                }
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(ParityTheme.textTertiary)
+            }
+        }
+        .padding(12)
+        .background(ParityTheme.elevatedBG)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+
+        sectionDivider
+
+        if viewModel.hasBothSources && summary.sizeMismatch {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(ParityTheme.statusWarn)
+                    .frame(width: 6, height: 6)
+                Text("Size differs: \(summary.sizeA.formatted) vs \(summary.sizeB.formatted)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
+                Button {
+                    withAnimation(ParityMotion.tab) {
+                        viewModel.inspectorTab = .controls
+                    }
+                } label: {
+                    Text("Tune")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusWarn, scaleAmount: 0.94))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(ParityTheme.statusWarn.opacity(0.08))
+
+            sectionDivider
+        }
+
+        // Defects section with 1-click Auto-Scan + Search/Severity Filter
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                sectionTitle("Defects")
+                if !viewModel.annotations.isEmpty {
+                    Text("\(viewModel.annotations.count)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                }
+                Spacer()
+
+                Button {
+                    viewModel.autoDetectDefects()
+                } label: {
+                    HStack(spacing: 4) {
+                        if viewModel.isScanningDefects {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "viewfinder.circle")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(ParityTheme.refAccent)
+                        }
+                        Text(viewModel.isScanningDefects ? "Scanning…" : "Auto-Scan")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 4)
+                    .background(ParityTheme.elevatedBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.7)
+                    )
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: ParityTheme.refAccent, scaleAmount: 0.955))
+                .disabled(!viewModel.hasBothSources || viewModel.isScanningDefects)
+                .opacity(viewModel.hasBothSources ? 1 : 0.4)
+                .help("Automatically detect defect clusters (⇧⌘A)")
+
+                Button {
+                    viewModel.isAnnotating.toggle()
+                } label: {
+                    Text(viewModel.isAnnotating ? "Cancel" : "+ Box")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(viewModel.isAnnotating ? ParityTheme.statusBad : ParityTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3.5)
+                }
+                .buttonStyle(ParityTactileButtonStyle(
+                    kind: .ghost,
+                    cornerRadius: 5,
+                    accent: viewModel.isAnnotating ? ParityTheme.statusBad : nil,
+                    scaleAmount: 0.94
+                ))
+            }
+
+            if viewModel.annotations.count >= 2 {
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                        TextField("Filter…", text: $viewModel.defectSearchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                        if !viewModel.defectSearchQuery.isEmpty {
+                            Button {
+                                viewModel.defectSearchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+                    Menu {
+                        Button("All Severities") { viewModel.defectSeverityFilter = nil }
+                        Divider()
+                        ForEach(AnnotationSeverity.allCases) { sev in
+                            Button(sev.title) { viewModel.defectSeverityFilter = sev }
+                        }
+                    } label: {
+                        Text(viewModel.defectSeverityFilter?.title ?? "All")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(viewModel.defectSeverityFilter != nil ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 4)
+                            .background(ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
+                    Button {
+                        viewModel.clearAllAnnotations()
+                    } label: {
+                        Text("Clear")
+                            .font(.system(size: 10))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.93))
+                }
+            }
+
+            let visibleDefects = viewModel.filteredAnnotations
+            if viewModel.annotations.isEmpty {
+                Text("Click Auto-Scan to find visual defects automatically, or press A to draw a custom box.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+            } else if visibleDefects.isEmpty {
+                Text("No defects match the current filter.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textTertiary)
+                    .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(visibleDefects) { defect in
+                        if let binding = bindingForAnnotation(id: defect.id) {
+                            annotationRow(item: binding)
+                                .transition(.opacity.combined(with: .offset(y: 4)))
+                        }
+                    }
+                }
+                .animation(ParityMotion.panel, value: visibleDefects.map(\.id))
+            }
+        }
+        .padding(14)
+
+        // Ignore Masks section (shown when active)
+        if !viewModel.ignoreRegions.isEmpty {
+            sectionDivider
+
+            let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    sectionTitle("Ignore Masks (\(viewModel.ignoreRegions.count))")
+                    Spacer()
+                    Button {
+                        viewModel.clearIgnoreRegions()
+                    } label: {
+                        Text("Clear")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94))
+                }
+
+                VStack(spacing: 4) {
+                    ForEach(viewModel.ignoreRegions) { region in
+                        let pr = region.rect.pixelRect(in: contentSize)
+                        HStack(spacing: 8) {
+                            Image(systemName: "eye.slash")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(ParityTheme.textSecondary)
+                            Text(region.label)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                            Spacer()
+                            Text("\(pr.width)×\(pr.height) px")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            Button {
+                                viewModel.deleteIgnoreRegion(region.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.88))
+                        }
+                        .padding(.vertical, 2.5)
+                    }
+                }
+            }
+            .padding(14)
+        }
+
+        // Caliper Measurements section (shown when active)
+        if !viewModel.measurements.isEmpty {
+            sectionDivider
+
+            let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    sectionTitle("Caliper (\(viewModel.measurements.count))")
+                    Spacer()
+                    Button {
+                        viewModel.clearMeasurements()
+                    } label: {
+                        Text("Clear")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94))
+                }
+
+                VStack(spacing: 4) {
+                    ForEach(Array(viewModel.measurements.enumerated()), id: \.element.id) { idx, m in
+                        let pm = m.pixelMetrics(in: contentSize)
+                        HStack(spacing: 8) {
+                            Text("M\(idx + 1)")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(ParityTheme.refAccent)
+                            Text(pm.compactBadge)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                            Spacer()
+                            Text("(\(pm.x1),\(pm.y1))→(\(pm.x2),\(pm.y2))")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            Button {
+                                viewModel.deleteMeasurement(m.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                                    .frame(width: 18, height: 18)
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.88))
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+            .padding(14)
+        }
+
+        sectionDivider
+
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Parity Checklist")
+
+            VStack(spacing: 2) {
+                ForEach($viewModel.checklist) { $item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(item.name)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                item.verdict.cycle()
+                            } label: {
+                                Text(item.verdict == .unchecked ? "—" : item.verdict.badgeText)
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.color(for: item.verdict))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(ParityTheme.color(for: item.verdict).opacity(item.verdict == .unchecked ? 0.08 : 0.14))
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(
+                                kind: .surface,
+                                cornerRadius: 4,
+                                accent: item.verdict == .unchecked ? nil : ParityTheme.color(for: item.verdict),
+                                scaleAmount: 0.92
+                            ))
+
+                            Button {
+                                viewModel.deleteChecklistItem(item.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .medium))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                                    .frame(width: 16, height: 16)
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.88))
+                            .accessibilityLabel("Remove \(item.name)")
+                        }
+                        if !item.note.isEmpty {
+                            Text(item.note)
+                                .font(.system(size: 10))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField("Add component…", text: $newComponentName)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textPrimary)
+                    .onSubmit {
+                        viewModel.addChecklistItem(name: newComponentName)
+                        newComponentName = ""
+                    }
+                if !newComponentName.isEmpty {
+                    Button {
+                        viewModel.addChecklistItem(name: newComponentName)
+                        newComponentName = ""
+                    } label: {
+                        Text("Add")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(ParityTheme.hoverBG)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4, scaleAmount: 0.94))
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(14)
+
+        sectionDivider
+
+        VStack(alignment: .leading, spacing: 6) {
+            sectionTitle("Export Notes")
+            TextField("Optional context included in AI Diff Prompt & report.html…", text: $viewModel.exportNotes, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(ParityTheme.textSecondary)
+                .lineLimit(2...4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .padding(14)
+    }
+
+    private func bindingForAnnotation(id: UUID) -> Binding<AnnotationItem>? {
+        guard let idx = viewModel.annotations.firstIndex(where: { $0.id == id }) else { return nil }
+        return $viewModel.annotations[idx]
+    }
+
+    private func annotationRow(item: Binding<AnnotationItem>) -> some View {
+        let val = item.wrappedValue
+        let isSelected = viewModel.selectedAnnotationID == val.id
+        let tint = ParityTheme.color(for: val.severity)
+        let badgeFill = ParityTheme.badgeFill(for: val.severity)
+        let cropA = viewModel.alignedCropCGImage(for: val.rect, slot: .reference)
+        let cropB = viewModel.alignedCropCGImage(for: val.rect, slot: .build)
+        let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("\(val.index)")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 17, height: 17)
+                    .background(badgeFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                TextField("Title", text: item.title)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ParityTheme.textPrimary)
+
+                Button {
+                    viewModel.copySingleDefectPrompt(val)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.refAccent, scaleAmount: 0.89))
+                .accessibilityLabel("Copy AI fix prompt for defect \(val.index)")
+                .help("Copy targeted AI fix prompt for this defect")
+
+                Button {
+                    viewModel.deleteAnnotation(val.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.89))
+                .accessibilityLabel("Delete defect \(val.index)")
+            }
+
+            if cropA != nil || cropB != nil {
+                HStack(spacing: 4) {
+                    cropThumb(cropA, label: "A", dot: ParityTheme.refAccent)
+                    cropThumb(cropB, label: "B", dot: ParityTheme.buildAccent)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Picker("", selection: item.severity) {
+                    ForEach(AnnotationSeverity.allCases) { sev in
+                        Text(sev.title).tag(sev)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .frame(width: 82)
+
+                Spacer(minLength: 4)
+
+                if let m = val.metrics {
+                    if let shiftBadge = m.compactShiftBadge {
+                        Text(shiftBadge)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ParityTheme.buildAccent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(ParityTheme.buildAccent.opacity(0.14))
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    Text(String(format: "%.0f%% · ΔE %.1f", m.matchPercentage, m.meanDeltaE))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                }
+            }
+
+            if let m = val.metrics {
+                let pr = val.rect.pixelRect(in: contentSize)
+                HStack(spacing: 4) {
+                    swatch(m.displayColorA)
+                    Text("→")
+                        .font(.system(size: 9))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                    swatch(m.displayColorB)
+                    Spacer(minLength: 4)
+                    Text("\(pr.x),\(pr.y) · \(pr.width)×\(pr.height)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+
+                // Semantic design tokens, corner radius diff & WCAG contrast telemetry chips
+                let hasTokens = (m.tokenNameA != nil || m.tokenNameB != nil)
+                let radiusDiff = m.formattedCornerRadiusDiff
+                let showWCAG = m.hasSignificantContrastChange && m.contrastRatioA != nil && m.contrastRatioB != nil
+                if hasTokens || radiusDiff != nil || showWCAG {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if hasTokens {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tag")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(ParityTheme.refAccent)
+                                Text("\(m.tokenNameA ?? m.displayColorA.displayHex) → \(m.tokenNameB ?? m.displayColorB.displayHex)")
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        HStack(spacing: 5) {
+                            if let rDiff = radiusDiff {
+                                Text("R \(rDiff)")
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.textPrimary)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 2)
+                                    .background(ParityTheme.subtleFill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                            }
+                            if showWCAG, let cA = m.contrastRatioA, let cB = m.contrastRatioB {
+                                let regressed = cB < cA
+                                let wcagTint = (cB < 4.5 && regressed) ? ParityTheme.statusBad : ParityTheme.statusWarn
+                                Text(String(
+                                    format: "WCAG %.1f:1 %@ → %.1f:1 %@",
+                                    cA, ColorMath.wcagRating(for: cA),
+                                    cB, ColorMath.wcagRating(for: cB)
+                                ))
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(wcagTint)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(wcagTint.opacity(colorScheme == .light ? 0.10 : 0.14))
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                        }
+                    }
+                }
+
+                if let ocr = m.ocrDiffSummary, !ocr.isEmpty {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.viewfinder")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(ParityTheme.statusGood)
+                        Text(ocr)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ParityTheme.statusGood.opacity(colorScheme == .light ? 0.08 : 0.11))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+            }
+
+            TextField("Note for AI agent…", text: item.note, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(ParityTheme.textSecondary)
+                .lineLimit(1...4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        .modifier(DefectCardInteractiveModifier(tint: tint, isSelected: isSelected) {
+            viewModel.focusAnnotation(val)
+        })
+    }
+
+    private func cropThumb(_ cgImage: CGImage?, label: String, dot: Color) -> some View {
+        ZStack(alignment: .topLeading) {
+            if let cgImage {
+                Image(decorative: cgImage, scale: 2.0)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 50)
+            } else {
+                Color.clear.frame(height: 50)
+            }
+            Text(label)
+                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(dot)
+                .padding(.horizontal, 3.5)
+                .padding(.vertical, 1)
+                .background(ParityTheme.elevatedBG.opacity(0.88))
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .padding(3.5)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .background(ParityTheme.canvasBG)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private func swatch(_ c: RGBAColor) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(ParityTheme.color(for: c))
+                .frame(width: 8, height: 8)
+                .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
+            Text(c.displayHex)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(ParityTheme.textSecondary)
+        }
+    }
+
+    private var stickyExportFooter: some View {
+        VStack(spacing: 6) {
+            Button {
+                viewModel.copyAIPromptToClipboard()
+            } label: {
+                HStack {
+                    Text("Copy AI Diff Prompt")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                    Text("⌘E")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .opacity(0.6)
+                }
+                .foregroundStyle(ParityTheme.primaryActionInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(ParityTheme.primaryActionFill)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7))
+            .disabled(!viewModel.hasAnySource)
+            .opacity(viewModel.hasAnySource ? 1 : 0.4)
+
+            Button {
+                viewModel.exportBundleWithSavePanel()
+            } label: {
+                HStack {
+                    Text("Export Bundle + report.html")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                    Text("⇧⌘E")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                }
+                .foregroundStyle(ParityTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(ParityTheme.hoverBG)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
+                )
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, scaleAmount: 0.975))
+            .disabled(!viewModel.hasAnySource)
+            .opacity(viewModel.hasAnySource ? 1 : 0.4)
+        }
+        .padding(12)
+        .background(ParityTheme.chromeBG)
+    }
+
+    // MARK: - Tune Tab
+
+    @ViewBuilder
+    private var tuneContent: some View {
+        VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                sectionTitle("Comparison")
+
+                minimalSlider("Onion Opacity", valueText: "\(Int(viewModel.onionOpacity * 100))%", value: $viewModel.onionOpacity, range: 0...1, defaultValue: 0.5)
+
+                HStack {
+                    Text("Onion Blend")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    HStack(spacing: 2) {
+                        ForEach(OnionBlendStyle.allCases, id: \.self) { style in
+                            let active = viewModel.onionStyle == style
+                            Button {
+                                withAnimation(ParityMotion.tab) {
+                                    viewModel.onionStyle = style
+                                }
+                            } label: {
+                                Text(style == .normal ? "Alpha" : "Difference")
+                                    .font(.system(size: 10.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background {
+                                        if active {
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .fill(ParityTheme.activePillBG)
+                                                .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                                .matchedGeometryEffect(id: "onionBlendPill", in: onionBlendNS)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
+                        }
+                    }
+                    .padding(2)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .animation(ParityMotion.tab, value: viewModel.onionStyle)
+                }
+
+                minimalSlider("CIE ΔE Threshold", valueText: String(format: "%.1f", viewModel.diffThreshold), value: $viewModel.diffThreshold, range: 0.0...20.0, defaultValue: 2.5)
+                minimalSlider("Heatmap Gain", valueText: String(format: "%.1f×", viewModel.diffAmplification), value: $viewModel.diffAmplification, range: 0.5...8.0, defaultValue: 3.0)
+                minimalSlider("Flicker Rate", valueText: String(format: "%.1f Hz", viewModel.flickerHz), value: $viewModel.flickerHz, range: 1.0...10.0, defaultValue: 4.0)
+
+                Toggle("Ignore 1px antialiasing fringes", isOn: $viewModel.ignoreAntialiasing)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
+            .padding(12)
+            .background(ParityTheme.elevatedBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    sectionTitle("Alignment (Build B)")
+                    Spacer()
+
+                    Button {
+                        viewModel.autoAlignSpatialOffset()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if viewModel.isAutoAligning {
+                                ProgressView().controlSize(.mini)
+                            }
+                            Text(viewModel.isAutoAligning ? "Aligning…" : "Auto-Align")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(ParityTheme.hoverBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: ParityTheme.buildAccent, scaleAmount: 0.955))
+                    .disabled(!viewModel.hasBothSources || viewModel.isAutoAligning)
+                    .opacity(viewModel.hasBothSources ? 1 : 0.4)
+                    .help("Automatically find best 2D pixel alignment (⇧⌘G)")
+
+                    Button {
+                        viewModel.resetSpatialAlignmentOnly()
+                    } label: {
+                        Text("Reset")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, scaleAmount: 0.94))
+                }
+
+                HStack(spacing: 8) {
+                    nudgeControl("X", value: viewModel.transform.buildOffsetPixels.x) { viewModel.nudgeBuildOffset(dx: $0, dy: 0) }
+                    nudgeControl("Y", value: viewModel.transform.buildOffsetPixels.y) { viewModel.nudgeBuildOffset(dx: 0, dy: $0) }
+                }
+
+                minimalSlider(
+                    "Scale",
+                    valueText: String(format: "%.3f×", viewModel.transform.buildScale),
+                    value: Binding(
+                        get: { viewModel.transform.buildScale },
+                        set: {
+                            viewModel.transform.buildScale = $0
+                            viewModel.syncRendererUniforms()
+                            viewModel.scheduleDiffAnalysis(debounced: true)
+                        }
+                    ),
+                    range: 0.5...1.5,
+                    defaultValue: 1.0
+                )
+            }
+            .padding(12)
+            .background(ParityTheme.elevatedBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    sectionTitle("Window Trim")
+                    Spacer()
+                    if viewModel.trimPresetA != .none || viewModel.trimPresetB != .none {
+                        Button {
+                            viewModel.applyTrimPreset(.none, to: .reference)
+                            viewModel.applyTrimPreset(.none, to: .build)
+                        } label: {
+                            Text("Clear")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(ParityTheme.textSecondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94))
+                    }
+                }
+                trimRow("Reference A", selection: Binding(
+                    get: { viewModel.trimPresetA },
+                    set: { viewModel.applyTrimPreset($0, to: .reference) }
+                ))
+                trimRow("Build B", selection: Binding(
+                    get: { viewModel.trimPresetB },
+                    set: { viewModel.applyTrimPreset($0, to: .build) }
+                ))
+            }
+            .padding(12)
+            .background(ParityTheme.elevatedBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+
+            VStack(alignment: .leading, spacing: 11) {
+                sectionTitle("Canvas & Accessibility")
+
+                HStack {
+                    Text("Backdrop")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    HStack(spacing: 2) {
+                        ForEach(CanvasBackdrop.allCases) { backdrop in
+                            let active = viewModel.canvasBackdrop == backdrop
+                            Button {
+                                withAnimation(ParityMotion.tab) {
+                                    viewModel.canvasBackdrop = backdrop
+                                }
+                            } label: {
+                                Text(backdrop.title)
+                                    .font(.system(size: 10, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 4)
+                                    .background {
+                                        if active {
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .fill(ParityTheme.activePillBG)
+                                                .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                                .matchedGeometryEffect(id: "backdropPill", in: backdropNS)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
+                        }
+                    }
+                    .padding(2)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .animation(ParityMotion.tab, value: viewModel.canvasBackdrop)
+                }
+
+                HStack {
+                    Text("Color Vision")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    Picker("", selection: $viewModel.colorBlindnessMode) {
+                        ForEach(ColorBlindnessMode.allCases) { cvd in
+                            Text(cvd.title).tag(cvd)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 158)
+                }
+            }
+            .padding(12)
+            .background(ParityTheme.elevatedBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+
+            VStack(alignment: .leading, spacing: 10) {
+                sectionTitle("Workspace & Theme")
+
+                HStack {
+                    Text("Theme")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    HStack(spacing: 2) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            let active = viewModel.appearance == mode
+                            Button {
+                                withAnimation(ParityMotion.tab) {
+                                    viewModel.appearance = mode
+                                }
+                            } label: {
+                                Text(mode.title)
+                                    .font(.system(size: 10.5, weight: active ? .medium : .regular))
+                                    .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background {
+                                        if active {
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .fill(ParityTheme.activePillBG)
+                                                .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                                .matchedGeometryEffect(id: "themePill", in: themeNS)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
+                        }
+                    }
+                    .padding(2)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .animation(ParityMotion.tab, value: viewModel.appearance)
+                }
+
+                HStack {
+                    Text("Design Tokens")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    Menu {
+                        Button("Off") { viewModel.clearTokenMap() }
+                        Button("Tailwind Preset (31 colors)") { viewModel.enableTailwindTokenPreset() }
+                        Divider()
+                        Button("Load tokens.json…") { viewModel.loadTokenMapWithPanel() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(viewModel.tokenMapName ?? "Off")
+                                .font(.system(size: 10.5, weight: viewModel.tokenMap != nil ? .medium : .regular))
+                                .foregroundStyle(viewModel.tokenMap != nil ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+
+                HStack {
+                    Text("Web Viewport")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                    Spacer()
+                    Picker("", selection: $viewModel.devicePreset) {
+                        ForEach(DevicePreset.allCases.filter { $0 != .custom }) { preset in
+                            Text("\(preset.title) · \(preset.summary)").tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 158)
+                }
+
+                Toggle("Auto-reload changed files", isOn: $viewModel.watchLocalFiles)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+
+                Toggle("Emulate prefers-reduced-motion", isOn: $viewModel.emulateReducedMotion)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
+            .padding(12)
+            .background(ParityTheme.elevatedBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+        }
+        .padding(12)
+    }
+
+    // MARK: - Helpers
+
+    private var sectionDivider: some View {
+        Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(ParityTheme.textSecondary)
+    }
+
+    private func minimalSlider(
+        _ title: String,
+        valueText: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        defaultValue: Double? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(ParityTheme.textPrimary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if let defaultValue {
+                    ParityHaptics.tap()
+                    value.wrappedValue = defaultValue
+                }
+            }
+            .help(defaultValue != nil ? "Double-click to reset to default" : "")
+
+            Slider(value: value, in: range)
+                .controlSize(.small)
+                .tint(ParityTheme.textPrimary)
+        }
+    }
+
+    private func nudgeControl(_ axis: String, value: Double, step: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 4) {
+            Text(axis)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(ParityTheme.textTertiary)
+            Spacer()
+            Button { step(-1) } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .background(ParityTheme.hoverBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4, accent: ParityTheme.buildAccent, scaleAmount: 0.89))
+            Text(String(format: "%+.0f", value))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .frame(minWidth: 28)
+            Button { step(1) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .background(ParityTheme.hoverBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4, accent: ParityTheme.buildAccent, scaleAmount: 0.89))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
+        .background(ParityTheme.subtleFill)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func trimRow(_ label: String, selection: Binding<WindowTrimPreset>) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(ParityTheme.textSecondary)
+            Spacer()
+            Picker("", selection: selection) {
+                ForEach(WindowTrimPreset.allCases) { preset in
+                    Text(preset.title).tag(preset)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .frame(width: 155)
+        }
+    }
+}
+
+private struct DefectCardInteractiveModifier: ViewModifier {
+    let tint: Color
+    let isSelected: Bool
+    let onSelect: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    @State private var tapFlash = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        content
+            .background(
+                shape
+                    .fill(
+                        isSelected
+                            ? ParityTheme.elevatedBG
+                            : ParityTheme.elevatedBG.opacity(
+                                isHovered
+                                    ? (colorScheme == .light ? 0.88 : 0.72)
+                                    : (colorScheme == .light ? 0.65 : 0.48)
+                            )
+                    )
+                    .shadow(
+                        color: (isSelected || isHovered)
+                            ? .black.opacity(colorScheme == .light ? (isSelected ? 0.07 : 0.04) : (isSelected ? 0.30 : 0.18))
+                            : .clear,
+                        radius: isSelected ? 8 : 5,
+                        y: 2
+                    )
+            )
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(tint.opacity(tapFlash ? 1.0 : (isSelected ? 0.95 : (isHovered ? 0.78 : 0.45))))
+                    .frame(width: 2.5)
+            }
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    tapFlash
+                        ? tint.opacity(0.88)
+                        : (isSelected
+                            ? tint.opacity(0.58)
+                            : (isHovered ? tint.opacity(0.38) : ParityTheme.hairline)),
+                    lineWidth: tapFlash ? 1.25 : (isSelected ? 0.95 : (isHovered ? 0.85 : 0.6))
+                )
+            )
+            .scaleEffect(tapFlash && !ParityMotion.reduceMotion ? 0.988 : 1.0)
+            .animation(ParityMotion.press, value: tapFlash)
+            .animation(ParityMotion.hover, value: isHovered)
+            .animation(ParityMotion.micro, value: isSelected)
+            .onHover { isHovered = $0 }
+            .onTapGesture {
+                ParityHaptics.tap()
+                tapFlash = true
+                onSelect()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(115))
+                    tapFlash = false
+                }
+            }
+    }
+}

@@ -1,0 +1,310 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+// Exact 160-byte 16-byte-aligned layout mirrored in MetalComparisonRenderer.swift
+struct ParityUniforms {
+    float2 viewportSize;       // 0
+    float2 texASize;           // 8
+    float2 texBSize;           // 16
+    float2 fittedOrigin;       // 24
+    float2 fittedSize;         // 32
+    float2 buildOffsetNorm;    // 40 (offset in content-space UV)
+    float4 trimA;              // 48 (left, top, activeW, activeH)
+    float4 trimB;              // 64 (left, top, activeW, activeH)
+    float  splitPosition;      // 80
+    float  onionOpacity;       // 84
+    float  diffThreshold;      // 88 (CIE Lab ΔE threshold)
+    float  diffAmplification;  // 92
+    float  buildScale;         // 96
+    float  flickerShowB;       // 100
+    uint   mode;               // 104 (0=split, 1=onion, 2=heatmap, 3=sideBySide)
+    uint   splitHorizontal;    // 108
+    uint   onionDifference;    // 112
+    uint   flickerEnabled;     // 116
+    uint   hasTexA;            // 120
+    uint   hasTexB;            // 124
+    float  zoom;               // 128
+    uint   isPremultipliedA;   // 132 (0=straight RGBA8, 1=premultiplied CVPixelBuffer)
+    uint   isPremultipliedB;   // 136
+    uint   isLightMode;        // 140 (0=dark studio, 1=light studio)
+    uint   backdropMode;       // 144 (0=auto, 1=dark, 2=light, 3=checker)
+    uint   colorBlindMode;     // 148 (0=none, 1=protan, 2=deutan, 3=tritan, 4=mono)
+    float  backingScale;       // 152 (1.0/2.0/3.0 Retina backing scale)
+    float  _pad0;              // 156
+};
+
+vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
+    float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    float2 pos = positions[vid];
+    VertexOut out;
+    out.position = float4(pos, 0.0, 1.0);
+    out.uv = float2((pos.x + 1.0) * 0.5, 1.0 - (pos.y + 1.0) * 0.5);
+    return out;
+}
+
+static inline float3 studioCanvas(uint isLightMode) {
+    return isLightMode != 0 ? float3(0.949, 0.953, 0.965) : float3(0.051, 0.054, 0.060);
+}
+
+static inline float3 studioChecker(float2 pixelCoord, uint isLightMode, float backingScale) {
+    float cellPx = 8.0 * max(1.0, backingScale);
+    int2 cell = int2(floor(pixelCoord / cellPx));
+    bool even = ((cell.x + cell.y) & 1) == 0;
+    if (isLightMode != 0) {
+        return even ? float3(0.955, 0.958, 0.968) : float3(0.915, 0.920, 0.934);
+    }
+    return even ? float3(0.062, 0.066, 0.074) : float3(0.082, 0.087, 0.097);
+}
+
+static inline float3 outerCanvasColor(float2 pixelCoord, uint isLightMode, uint backdropMode, float backingScale) {
+    if (backdropMode == 1) return float3(0.051, 0.054, 0.060);
+    if (backdropMode == 2) return float3(0.949, 0.953, 0.965);
+    if (backdropMode == 3) return studioChecker(pixelCoord, isLightMode, backingScale);
+    // Auto: calm clean studio canvas outside image bounds (Figma/Photoshop standard — no noisy outer checkerboard).
+    return studioCanvas(isLightMode);
+}
+
+static inline float4 sampleTexStraight(
+    texture2d<float> tex,
+    sampler linearSampler,
+    sampler nearestSampler,
+    float2 uv,
+    bool useNearest,
+    uint hasTex,
+    uint isPremul
+) {
+    if (hasTex == 0 || uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return float4(0.0);
+    }
+    float4 c = useNearest ? tex.sample(nearestSampler, uv) : tex.sample(linearSampler, uv);
+    if (isPremul != 0 && c.a > 1e-4 && c.a < 0.9999) {
+        c.rgb = clamp(c.rgb / c.a, 0.0, 1.0);
+    } else if (c.a <= 1e-4) {
+        c.rgb = float3(0.0);
+    }
+    return c;
+}
+
+static inline float srgbToLinear(float c) {
+    return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static inline float labTransfer(float t) {
+    return (t > 0.008856451679) ? pow(max(t, 1e-6), 1.0 / 3.0) : (t * 7.787037037 + 0.137931034);
+}
+
+static inline float3 rgbToLab(float3 srgb) {
+    float r = srgbToLinear(clamp(srgb.r, 0.0, 1.0));
+    float g = srgbToLinear(clamp(srgb.g, 0.0, 1.0));
+    float b = srgbToLinear(clamp(srgb.b, 0.0, 1.0));
+
+    float x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
+    float y = (r * 0.2126729 + g * 0.7151522 + b * 0.0721750);
+    float z = (r * 0.0193339 + g * 0.1191920 + b * 0.9503041) / 1.08883;
+
+    float fx = labTransfer(x);
+    float fy = labTransfer(y);
+    float fz = labTransfer(z);
+
+    return float3(116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz));
+}
+
+/// Exact alpha-safe CIE76 L*a*b* (D65) ΔE matching ParityCore's ColorMath.deltaE identically.
+static inline float cieDeltaE(float4 a, float4 b) {
+    if (a.a <= 1e-4 && b.a <= 1e-4) return 0.0;
+    float3 labA = rgbToLab(a.rgb);
+    float3 labB = rgbToLab(b.rgb);
+    float aw = max(a.a, b.a);
+    float3 d = (labA - labB) * aw;
+    float dAlpha = (a.a - b.a) * 100.0;
+    return sqrt(dot(d, d) + dAlpha * dAlpha);
+}
+
+static inline float3 heatmapRamp(float t) {
+    float c = clamp(t, 0.0, 1.0);
+    if (c < 0.35) {
+        float k = c / 0.35;
+        return float3(0.10 + 0.12 * k, 0.65 + 0.25 * k, 0.95 - 0.20 * k);
+    } else if (c < 0.70) {
+        float k = (c - 0.35) / 0.35;
+        return float3(0.22 + 0.76 * k, 0.90 - 0.15 * k, 0.75 - 0.65 * k);
+    } else {
+        float k = (c - 0.70) / 0.30;
+        return float3(0.98 + 0.02 * k, 0.75 - 0.60 * k, 0.10 + 0.12 * k);
+    }
+}
+
+static inline float3 compositeStraight(float4 fg, float3 bg) {
+    return mix(bg, fg.rgb, clamp(fg.a, 0.0, 1.0));
+}
+
+/// Machado 2009 sRGB color-vision deficiency simulation matrices for real-time accessibility QA.
+static inline float3 applyColorBlindness(float3 rgb, uint mode) {
+    if (mode == 0) return rgb;
+    if (mode == 1) { // Protanopia
+        return clamp(float3(
+            0.152286 * rgb.r + 1.052583 * rgb.g - 0.204868 * rgb.b,
+            0.114503 * rgb.r + 0.786281 * rgb.g + 0.099216 * rgb.b,
+           -0.003882 * rgb.r - 0.048116 * rgb.g + 1.051998 * rgb.b
+        ), 0.0, 1.0);
+    }
+    if (mode == 2) { // Deuteranopia
+        return clamp(float3(
+            0.367322 * rgb.r + 0.860646 * rgb.g - 0.227968 * rgb.b,
+            0.280085 * rgb.r + 0.672501 * rgb.g + 0.047413 * rgb.b,
+           -0.011820 * rgb.r + 0.042940 * rgb.g + 0.968881 * rgb.b
+        ), 0.0, 1.0);
+    }
+    if (mode == 3) { // Tritanopia
+        return clamp(float3(
+            1.255528 * rgb.r - 0.076749 * rgb.g - 0.178779 * rgb.b,
+           -0.078411 * rgb.r + 0.930809 * rgb.g + 0.147602 * rgb.b,
+            0.004733 * rgb.r + 0.691367 * rgb.g + 0.303900 * rgb.b
+        ), 0.0, 1.0);
+    }
+    // Achromatopsia (Monochrome)
+    float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    return float3(l);
+}
+
+fragment float4 parityFragment(
+    VertexOut in [[stage_in]],
+    constant ParityUniforms &u [[buffer(0)]],
+    texture2d<float> texA [[texture(0)]],
+    texture2d<float> texB [[texture(1)]]
+) {
+    // Empty welcome state: render pure studio canvas with ZERO split line or border.
+    if (u.hasTexA == 0 && u.hasTexB == 0) {
+        return float4(studioCanvas(u.isLightMode), 1.0);
+    }
+
+    constexpr sampler linearSampler(filter::linear, mip_filter::none, address::clamp_to_edge);
+    constexpr sampler nearestSampler(filter::nearest, mip_filter::none, address::clamp_to_edge);
+
+    float pxScale = max(1.0, u.backingScale);
+    float2 vpUV = in.uv;
+    float2 pixelCoord = vpUV * u.viewportSize;
+    float3 outerBG = outerCanvasColor(pixelCoord, u.isLightMode, u.backdropMode, pxScale);
+    float3 innerChecker = studioChecker(pixelCoord, u.isLightMode, pxScale);
+
+    bool sideBySide = (u.mode == 3);
+    bool isRightHalf = sideBySide && (vpUV.x >= 0.5);
+    float2 localUV = sideBySide
+        ? float2(isRightHalf ? (vpUV.x - 0.5) * 2.0 : vpUV.x * 2.0, vpUV.y)
+        : vpUV;
+
+    float2 contentUV = (localUV - u.fittedOrigin) / max(u.fittedSize, float2(1e-5));
+    bool insideImage = (contentUV.x >= 0.0 && contentUV.x <= 1.0 && contentUV.y >= 0.0 && contentUV.y <= 1.0);
+
+    float2 edgeDistPx = min(abs(localUV - u.fittedOrigin), abs(localUV - (u.fittedOrigin + u.fittedSize)))
+        * float2(sideBySide ? u.viewportSize.x * 0.5 : u.viewportSize.x, u.viewportSize.y);
+    bool onFrameBorder = insideImage && (edgeDistPx.x < 0.75 * pxScale || edgeDistPx.y < 0.75 * pxScale);
+
+    float3 sbsDivider = u.isLightMode != 0 ? float3(0.84, 0.86, 0.89) : float3(0.16, 0.17, 0.20);
+
+    if (!insideImage) {
+        if (sideBySide && abs(vpUV.x - 0.5) * u.viewportSize.x < 0.5 * pxScale) {
+            return float4(sbsDivider, 1.0);
+        }
+        // Subtle guide extension for Split Curtain outside letterboxed screenshots
+        if (u.mode == 0 && u.flickerEnabled == 0) {
+            float axis = (u.splitHorizontal != 0) ? vpUV.y : vpUV.x;
+            float axisPx = (u.splitHorizontal != 0) ? u.viewportSize.y : u.viewportSize.x;
+            if (abs(axis - u.splitPosition) * axisPx < 0.5 * pxScale) {
+                float3 guide = u.isLightMode != 0 ? float3(0.09, 0.10, 0.12) : float3(0.96, 0.96, 0.97);
+                return float4(mix(outerBG, guide, 0.22), 1.0);
+            }
+        }
+        return float4(outerBG, 1.0);
+    }
+
+    // Exact match with CPU ViewportTransform: offset BEFORE scale, bounds-check BEFORE trim (zero bezel bleed).
+    float2 rawUVA = u.trimA.xy + contentUV * u.trimA.zw;
+    float2 shiftedB = contentUV - u.buildOffsetNorm;
+    if (abs(u.buildScale - 1.0) > 1e-5) {
+        shiftedB = (shiftedB - 0.5) / max(u.buildScale, 1e-4) + 0.5;
+    }
+    bool insideB = (shiftedB.x >= 0.0 && shiftedB.x <= 1.0 && shiftedB.y >= 0.0 && shiftedB.y <= 1.0);
+    float2 rawUVB = insideB ? (u.trimB.xy + shiftedB * u.trimB.zw) : float2(-1.0);
+
+    bool useNearest = (u.zoom >= 3.0);
+    float4 colA = sampleTexStraight(texA, linearSampler, nearestSampler, rawUVA, useNearest, u.hasTexA, u.isPremultipliedA);
+    float4 colB = sampleTexStraight(texB, linearSampler, nearestSampler, rawUVB, useNearest, u.hasTexB, u.isPremultipliedB);
+
+    // Checkerboard appears ONLY behind translucent pixels inside the image frame.
+    float3 rgbA = compositeStraight(colA, innerChecker);
+    float3 rgbB = compositeStraight(colB, innerChecker);
+    float3 finalRGB = rgbA;
+
+    if (u.flickerEnabled != 0 && !sideBySide) {
+        finalRGB = (u.flickerShowB > 0.5) ? rgbB : rgbA;
+    } else if (u.mode == 0) {
+        float axis = (u.splitHorizontal != 0) ? vpUV.y : vpUV.x;
+        float axisPx = (u.splitHorizontal != 0) ? u.viewportSize.y : u.viewportSize.x;
+        float distPx = abs(axis - u.splitPosition) * axisPx;
+
+        finalRGB = (axis < u.splitPosition) ? rgbA : rgbB;
+
+        if (distPx < 0.75 * pxScale) {
+            finalRGB = u.isLightMode != 0 ? float3(0.09, 0.10, 0.12) : float3(0.96, 0.96, 0.97);
+        } else if (distPx < 1.75 * pxScale) {
+            float3 halo = u.isLightMode != 0 ? float3(1.0, 1.0, 1.0) : float3(0.0, 0.0, 0.0);
+            finalRGB = mix(finalRGB, halo, 0.38);
+        }
+    } else if (u.mode == 1) {
+        if (u.hasTexA == 0 || u.hasTexB == 0) {
+            finalRGB = (u.hasTexA != 0) ? rgbA : rgbB;
+        } else if (u.onionDifference != 0) {
+            float3 diff = abs(rgbA - rgbB);
+            finalRGB = clamp(diff * max(1.0, u.diffAmplification * 0.8), 0.0, 1.0);
+        } else {
+            finalRGB = mix(rgbA, rgbB, clamp(u.onionOpacity, 0.0, 1.0));
+        }
+    } else if (u.mode == 2) {
+        if (u.hasTexA == 0 || u.hasTexB == 0) {
+            finalRGB = (u.hasTexA != 0) ? rgbA : rgbB;
+        } else {
+            float dE = cieDeltaE(colA, colB);
+            float luma = dot(rgbA, float3(0.299, 0.587, 0.114));
+            // Crisp legible underlay in BOTH Dark & Light Mode (never washes dark screenshots into muddy #ADADAD).
+            float3 dimmed = u.isLightMode != 0
+                ? float3(0.20 + luma * 0.62)
+                : float3(luma * 0.25, luma * 0.26, luma * 0.28);
+
+            bool isDiff = (u.diffThreshold <= 0.0) ? (dE > 1e-4) : (dE >= u.diffThreshold);
+            if (!isDiff) {
+                finalRGB = dimmed;
+            } else {
+                float norm = clamp(((dE - u.diffThreshold) / 40.0) * u.diffAmplification, 0.0, 1.0);
+                float3 heat = heatmapRamp(norm);
+                float blend = clamp(0.68 + norm * 0.32, 0.0, 1.0);
+                finalRGB = mix(dimmed, heat, blend);
+            }
+        }
+    } else if (u.mode == 3) {
+        finalRGB = isRightHalf ? rgbB : rgbA;
+        if (abs(vpUV.x - 0.5) * u.viewportSize.x < 0.75 * pxScale) {
+            finalRGB = sbsDivider;
+        }
+    }
+
+    if (u.colorBlindMode != 0 && u.mode != 2) {
+        finalRGB = applyColorBlindness(finalRGB, u.colorBlindMode);
+    }
+
+    if (onFrameBorder) {
+        float3 borderTint = u.isLightMode != 0 ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
+        finalRGB = mix(finalRGB, borderTint, u.isLightMode != 0 ? 0.14 : 0.10);
+    }
+
+    return float4(finalRGB, 1.0);
+}
