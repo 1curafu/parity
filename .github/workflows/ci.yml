@@ -18,7 +18,7 @@ jobs:
     name: Hygiene, SemVer Sync & Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify SemVer version sync across VERSION, Xcode, CLI, SARIF & manifest
         run: ./scripts/bump-version.sh --check
@@ -48,7 +48,7 @@ jobs:
     runs-on: macos-15
     needs: [hygiene-and-lint]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Swift unit, hardening & Metal tests
         run: swift test
@@ -120,7 +120,7 @@ jobs:
     runs-on: macos-15
     needs: [hygiene-and-lint]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
