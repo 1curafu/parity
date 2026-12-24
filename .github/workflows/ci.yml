@@ -33,7 +33,7 @@ jobs:
 
       - name: Open-source repository hygiene check
         run: |
-          if grep -rnIE '/Users/|gho_|sk-[A-Za-z0-9]{20,}' Sources Tests scripts .github *.md LICENSE Package.swift project.yml Parity.xcodeproj; then
+          if grep -rnIE --exclude=ci.yml '/Users/|gho_|sk-[A-Za-z0-9]{20,}' Sources Tests scripts .github *.md LICENSE Package.swift project.yml Parity.xcodeproj; then
             echo "::error::Found prohibited local path or credential pattern in tracked files"
             exit 1
           fi
