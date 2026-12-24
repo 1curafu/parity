@@ -1167,7 +1167,8 @@ struct MainWorkspaceView: View {
 
             // Fallback: direct image drop (e.g. dragged image from Safari / Figma / Preview)
             for provider in providers where provider.canLoadObject(ofClass: NSImage.self) {
-                if let image = await Self.extractImage(from: provider) {
+                if let tiffData = await Self.extractImageData(from: provider),
+                   let image = NSImage(data: tiffData) {
                     viewModel.handleDroppedImage(image, preferredSlot: slot)
                     return
                 }
@@ -1191,10 +1192,11 @@ struct MainWorkspaceView: View {
         }
     }
 
-    private static func extractImage(from provider: NSItemProvider) async -> NSImage? {
+    private static func extractImageData(from provider: NSItemProvider) async -> Data? {
         await withCheckedContinuation { continuation in
             provider.loadObject(ofClass: NSImage.self) { obj, _ in
-                continuation.resume(returning: obj as? NSImage)
+                let data = (obj as? NSImage)?.tiffRepresentation
+                continuation.resume(returning: data)
             }
         }
     }
