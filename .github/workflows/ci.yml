@@ -175,7 +175,7 @@ jobs:
           test "$BUNDLED_VER" = "parity $EXPECTED_VER"
           echo "✓ Verified signed Parity.app ($APP_VER) with bundled $BUNDLED_VER"
 
-      - name: Run live Parity.app E2E suite (--qa-verify: Metal, Dark/Light, Auto-Scan, WKWebView, MP4)
+      - name: "Run live Parity.app E2E suite (--qa-verify: Metal, Dark/Light, Auto-Scan, WKWebView, MP4)"
         run: |
           set -euo pipefail
           rm -rf /tmp/parity-app-qa
