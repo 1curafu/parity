@@ -302,5 +302,19 @@ struct HardeningAuditTests {
         let indexHTML = AIPromptExporter.renderBatchIndexHTML(cases: cases, thresholdDeltaE: 2.5, failUnder: 99.0)
         #expect(indexHTML.contains("Parity Batch Diff"))
         #expect(indexHTML.contains("checkout_cta_badge/report.html"))
+
+        // Verify GPU shader enum mappings stay contiguous and unambiguous
+        #expect(ComparisonMode.allCases.map(\.shaderModeIndex) == [0, 1, 2, 3])
+        #expect(ComparisonMode.allCases.allSatisfy { !$0.title.isEmpty && !$0.shortcutDigit.isEmpty && !$0.symbolName.isEmpty })
+        #expect(CanvasBackdrop.allCases.map(\.shaderIndex) == [0, 1, 2, 3])
+        #expect(CanvasBackdrop.allCases.allSatisfy { !$0.title.isEmpty })
+        #expect(ColorBlindnessMode.allCases.map(\.shaderIndex) == [0, 1, 2, 3, 4])
+        #expect(ColorBlindnessMode.allCases.allSatisfy { !$0.title.isEmpty && !$0.shortTitle.isEmpty })
+        #expect(OnionBlendStyle.allCases.allSatisfy { !$0.title.isEmpty })
+        var orient = SplitOrientation.vertical
+        orient.toggle()
+        #expect(orient == .horizontal)
+        orient.toggle()
+        #expect(orient == .vertical)
     }
 }

@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   hygiene-and-lint:
-    name: Hygiene, SemVer Sync & Lint
+    name: Hygiene, SemVer Sync & Docs Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,10 +26,11 @@ jobs:
       - name: Lint shell scripts with ShellCheck
         run: shellcheck -S warning scripts/*.sh
 
-      - name: Validate JSON configs
+      - name: Validate JSON & documentation links
         run: |
           python3 -m json.tool release-please-config.json >/dev/null
           python3 -m json.tool .release-please-manifest.json >/dev/null
+          python3 scripts/check-docs-links.py
 
       - name: Open-source repository hygiene check
         run: |
@@ -43,80 +44,110 @@ jobs:
           fi
           echo "✓ Repository hygiene check passed"
 
-  core-and-cli:
-    name: Core Tests & Headless CLI E2E
+  core-tests-and-coverage:
+    name: Core Unit, Metal GPU Tests & Coverage
     runs-on: macos-15
     needs: [hygiene-and-lint]
     steps:
       - uses: actions/checkout@v7
 
-      - name: Run Swift unit, hardening & Metal tests
-        run: swift test
+      - name: Run Swift unit, hardening & live Metal GPU tests with Code Coverage
+        run: swift test --enable-code-coverage
+
+      - name: Generate ParityCore coverage report & enforce 80%+ gate
+        run: |
+          set -euo pipefail
+          CODECOV_JSON="$(swift test --show-codecov-path)"
+          python3 - "$CODECOV_JSON" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          summary_path = sys.argv[2]
+          files = [f for f in data["data"][0]["files"] if "/Sources/ParityCore/" in f["filename"]]
+          assert files, "No ParityCore files found in codecov JSON"
+
+          covered = sum(f["summary"]["lines"]["covered"] for f in files)
+          count = sum(f["summary"]["lines"]["count"] for f in files)
+          pct = (covered / count * 100.0) if count else 0.0
+
+          rows = ["## ParityCore Code Coverage (`{:.2f}%` · {}/{} lines)".format(pct, covered, count), "", "| File | Covered | Total | Line % |", "|---|---:|---:|---:|"]
+          for f in sorted(files, key=lambda x: x["filename"]):
+              name = f["filename"].split("/Sources/ParityCore/", 1)[1]
+              s = f["summary"]["lines"]
+              rows.append(f"| `{name}` | {s['covered']} | {s['count']} | {s['percent']:.1f}% |")
+
+          report = "\n".join(rows) + "\n"
+          print(report)
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write(report)
+
+          assert pct >= 80.0, f"ParityCore line coverage {pct:.2f}% dropped below 80.0% gate"
+          print(f"✓ Code coverage gate passed ({pct:.2f}% >= 80.0%)")
+          PY
+
+  xcode-tests-and-project-sync:
+    name: Xcode Scheme Tests & Project Sync
+    runs-on: macos-15
+    needs: [hygiene-and-lint]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint Info.plist & entitlements
+        run: |
+          plutil -lint Sources/ParityApp/Info.plist
+          plutil -lint Sources/ParityApp/Parity.entitlements
+
+      - name: Verify Parity.xcodeproj is in sync with project.yml
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          if ! git diff --exit-code Parity.xcodeproj/project.pbxproj; then
+            echo "::error::Parity.xcodeproj is out of sync with project.yml. Run 'xcodegen generate' and commit."
+            exit 1
+          fi
+          echo "✓ Parity.xcodeproj matches project.yml"
+
+      - name: Run Xcode ParityCoreTests against ParityCore.framework
+        run: |
+          xcodebuild \
+            -project Parity.xcodeproj \
+            -scheme Parity \
+            -configuration Debug \
+            -derivedDataPath .build/DerivedDataTest \
+            -only-testing:ParityCoreTests \
+            test
+
+  cli-e2e-suite:
+    name: Headless CLI Full E2E & Negative Matrix
+    runs-on: macos-15
+    needs: [hygiene-and-lint]
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Build release parity CLI
         run: swift build -c release --product parity
 
-      - name: Run full CLI E2E suite (version, demo, diff, SARIF, batch, JUnit, baselines)
+      - name: Run full CLI E2E & negative edge-case test suite
         run: |
-          set -euo pipefail
-          CLI=".build/release/parity"
-          EXPECTED_VER="$(tr -d '[:space:]' < VERSION)"
-          ACTUAL_VER="$("$CLI" --version)"
-          test "$ACTUAL_VER" = "parity $EXPECTED_VER"
-
-          WORK="/tmp/parity-ci-e2e"
-          rm -rf "$WORK" && mkdir -p "$WORK/ref" "$WORK/build"
-
-          "$CLI" demo --tokens tailwind --out "$WORK/demo"
-          test -f "$WORK/demo/DIFF_REPORT.md"
-          test -f "$WORK/demo/report.html"
-          test -f "$WORK/demo/diff-report.json"
-
-          # Verify single diff with CIEDE2000 + AA filter + SARIF
-          "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" \
-            --ciede2000 --ignore-aa --auto-detect --tokens tailwind --format sarif > "$WORK/diff.sarif"
-          python3 -m json.tool "$WORK/diff.sarif" >/dev/null
-
-          # Verify batch runner: 1 identical pass + 1 regressed fail -> exit code 2
-          cp "$WORK/demo/full-reference.png" "$WORK/ref/same.png"
-          cp "$WORK/demo/full-reference.png" "$WORK/build/same.png"
-          cp "$WORK/demo/full-reference.png" "$WORK/ref/changed.png"
-          cp "$WORK/demo/full-build.png" "$WORK/build/changed.png"
-
-          set +e
-          "$CLI" batch "$WORK/ref" "$WORK/build" \
-            --tokens tailwind --fail-under 99.0 --format markdown --out "$WORK/batch-report" > "$WORK/batch-summary.md"
-          RC=$?
-          set -e
-          test "$RC" -eq 2
-          test -f "$WORK/batch-report/index.html"
-          test -f "$WORK/batch-report/junit.xml"
-          test -f "$WORK/batch-report/batch-report.json"
-
-          # Publish readable table to GitHub Actions Job Summary
+          ./scripts/verify-cli-e2e.sh .build/release/parity /tmp/parity-cli-e2e-full
           {
-            echo "## Parity CLI Batch E2E Report (\`parity $EXPECTED_VER\`)"
-            cat "$WORK/batch-summary.md"
+            echo "## Parity CLI Batch E2E Report"
+            cat /tmp/parity-cli-e2e-full/batch-summary.md
           } >> "$GITHUB_STEP_SUMMARY"
 
-          # Verify --update-baselines heals the suite and subsequent JUnit run exits 0
-          "$CLI" batch "$WORK/ref" "$WORK/build" --update-baselines --fail-under 99.0
-          "$CLI" batch "$WORK/ref" "$WORK/build" --fail-under 99.0 --format junit > "$WORK/pass-junit.xml"
-          grep -q 'failures="0"' "$WORK/pass-junit.xml"
-          echo "✓ Full CLI E2E suite passed"
-
-      - name: Upload CI batch report artifact
+      - name: Upload CLI E2E reports (HTML, JUnit XML, SARIF)
         uses: actions/upload-artifact@v7
         with:
-          name: parity-cli-batch-report
+          name: parity-cli-e2e-reports
           retention-days: 7
           path: |
-            /tmp/parity-ci-e2e/batch-report
-            /tmp/parity-ci-e2e/diff.sarif
-            /tmp/parity-ci-e2e/pass-junit.xml
+            /tmp/parity-cli-e2e-full/batch-report
+            /tmp/parity-cli-e2e-full/demo/report.html
+            /tmp/parity-cli-e2e-full/diff.sarif
+            /tmp/parity-cli-e2e-full/batch-healed.junit.xml
 
-  build-app:
-    name: Build Parity.app (Debug & Release)
+  build-and-qa-app:
+    name: Build Parity.app (Debug) & Live E2E Verification
     runs-on: macos-15
     needs: [hygiene-and-lint]
     steps:
@@ -125,7 +156,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Build Debug Parity.app (with bundled CLI) and enforce zero Swift warnings
+      - name: Build Debug Parity.app (with bundled CLI) & enforce zero Swift warnings
         run: |
           set -euo pipefail
           ./scripts/build-app.sh Debug 2>&1 | tee /tmp/parity-debug-build.log
@@ -134,49 +165,101 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Debug code signature and bundled parity CLI
+      - name: Verify Debug code signature, Info.plist version & bundled CLI
         run: |
           codesign --verify --deep --strict .build/Parity.app
           EXPECTED_VER="$(tr -d '[:space:]' < VERSION)"
+          APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' .build/Parity.app/Contents/Info.plist)"
           BUNDLED_VER="$(.build/Parity.app/Contents/Resources/parity --version)"
+          test "$APP_VER" = "$EXPECTED_VER"
           test "$BUNDLED_VER" = "parity $EXPECTED_VER"
-          echo "✓ Verified signed Parity.app with bundled $BUNDLED_VER"
+          echo "✓ Verified signed Parity.app ($APP_VER) with bundled $BUNDLED_VER"
 
-      - name: Verify Release compilation (optimized -O, #if !DEBUG)
+      - name: Run live Parity.app E2E suite (--qa-verify: Metal, Dark/Light, Auto-Scan, WKWebView, MP4)
         run: |
           set -euo pipefail
-          DERIVED=".build/DerivedDataRelease"
-          xcodebuild \
-            -project Parity.xcodeproj \
-            -scheme Parity \
-            -configuration Release \
-            -derivedDataPath "$DERIVED" \
-            OBJROOT="$DERIVED/Build/Intermediates.noindex" \
-            SYMROOT="$DERIVED/Build/Products" \
-            CONFIGURATION_BUILD_DIR="$DERIVED/Build/Products/Release" \
-            build 2>&1 | tee /tmp/parity-release-build.log
+          rm -rf /tmp/parity-app-qa
+          .build/Parity.app/Contents/MacOS/Parity -ApplePersistenceIgnoreState YES --qa-verify /tmp/parity-app-qa
+          test -f /tmp/parity-app-qa/08-autoscan-dark.png
+          test -f /tmp/parity-app-qa/06-demo-heatmap-light.png
+          test -f /tmp/parity-app-qa/exported-bundle/report.html
+          echo "✓ Live Parity.app E2E QA suite passed (all Retina renders, WKWebView & MP4 verified)"
+
+      - name: Upload live Parity.app QA screenshots & interactive HTML bundle
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parity-app-qa-screenshots
+          retention-days: 7
+          path: /tmp/parity-app-qa
+
+  release-and-dmg-smoke:
+    name: Release Universal Build & DMG Integrity Smoke
+    runs-on: macos-15
+    needs: [hygiene-and-lint]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Release Parity.app + DMG & enforce zero Swift warnings
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh Release --dmg 2>&1 | tee /tmp/parity-release-build.log
           if grep -E 'Sources/.*\.swift:[0-9]+:[0-9]+: warning:' /tmp/parity-release-build.log; then
             echo "::error::Swift compiler warnings detected in Release build"
             exit 1
           fi
-          codesign --verify --deep --strict "$DERIVED/Build/Products/Release/Parity.app"
-          echo "✓ Release Parity.app compiled with 0 warnings and valid signature"
+
+      - name: Verify Universal binary architectures, signature & mountable DMG integrity
+        run: |
+          set -euo pipefail
+          lipo -info .build/Parity.app/Contents/MacOS/Parity
+          codesign --verify --deep --strict .build/Parity.app
+
+          MOUNT_DIR="/tmp/parity-dmg-verify"
+          rm -rf "$MOUNT_DIR" && mkdir -p "$MOUNT_DIR"
+          hdiutil attach .build/Parity-Release.dmg -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          trap 'hdiutil detach "$MOUNT_DIR" -quiet || true' EXIT
+
+          test -d "$MOUNT_DIR/Parity.app"
+          test -L "$MOUNT_DIR/Applications"
+          codesign --verify --deep --strict "$MOUNT_DIR/Parity.app"
+          "$MOUNT_DIR/Parity.app/Contents/Resources/parity" --version
+          echo "✓ Release Universal Parity.app & DMG integrity verified"
 
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-latest
-    needs: [hygiene-and-lint, core-and-cli, build-app]
+    needs:
+      - hygiene-and-lint
+      - core-tests-and-coverage
+      - xcode-tests-and-project-sync
+      - cli-e2e-suite
+      - build-and-qa-app
+      - release-and-dmg-smoke
     if: always()
     steps:
-      - name: Verify all required CI jobs passed
+      - name: Verify all 6 CI stages passed
         run: |
-          if [ "${{ needs.hygiene-and-lint.result }}" != "success" ] || \
-             [ "${{ needs.core-and-cli.result }}" != "success" ] || \
-             [ "${{ needs.build-app.result }}" != "success" ]; then
-            echo "One or more CI jobs failed:"
-            echo "  hygiene-and-lint: ${{ needs.hygiene-and-lint.result }}"
-            echo "  core-and-cli:     ${{ needs.core-and-cli.result }}"
-            echo "  build-app:        ${{ needs.build-app.result }}"
+          FAILED=0
+          for pair in \
+            "hygiene-and-lint:${{ needs.hygiene-and-lint.result }}" \
+            "core-tests-and-coverage:${{ needs.core-tests-and-coverage.result }}" \
+            "xcode-tests-and-project-sync:${{ needs.xcode-tests-and-project-sync.result }}" \
+            "cli-e2e-suite:${{ needs.cli-e2e-suite.result }}" \
+            "build-and-qa-app:${{ needs.build-and-qa-app.result }}" \
+            "release-and-dmg-smoke:${{ needs.release-and-dmg-smoke.result }}"; do
+            NAME="${pair%%:*}"
+            STATUS="${pair#*:}"
+            echo "  $NAME: $STATUS"
+            if [ "$STATUS" != "success" ]; then
+              FAILED=1
+            fi
+          done
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::One or more CI stages failed"
             exit 1
           fi
-          echo "✓ All Parity CI gates passed"
+          echo "✓ All 6 Parity CI stages passed"
