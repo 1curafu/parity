@@ -635,7 +635,8 @@ struct InspectorDrawerView: View {
                 }
 
                 // Semantic design tokens, corner radius diff & WCAG contrast telemetry chips
-                let hasTokens = (m.tokenNameA != nil || m.tokenNameB != nil)
+                let tokenDiffers = (m.tokenNameA != m.tokenNameB) || (ColorMath.deltaE(m.displayColorA, m.displayColorB) >= 1.5)
+                let hasTokens = (m.tokenNameA != nil || m.tokenNameB != nil) && tokenDiffers
                 let radiusDiff = m.formattedCornerRadiusDiff
                 let showWCAG = m.hasSignificantContrastChange && m.contrastRatioA != nil && m.contrastRatioB != nil
                 if hasTokens || radiusDiff != nil || showWCAG {

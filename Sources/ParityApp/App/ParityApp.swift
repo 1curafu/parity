@@ -57,7 +57,9 @@ struct ParityStudioApp: App {
     var body: some Scene {
         WindowGroup("Parity") {
             ParityWindowSceneView()
+                .handlesExternalEvents(preferring: Set(arrayLiteral: "*"), allowing: Set(arrayLiteral: "*"))
         }
+        .handlesExternalEvents(matching: Set(arrayLiteral: "*"))
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 880)
         .commands {

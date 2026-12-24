@@ -1283,11 +1283,15 @@ final class ParityViewModel {
             return
         }
 
-        // 3. Smart URL paste (e.g. copied http://localhost:3000 or staging URL)
+        // 3. Smart URL paste (auto-routes Figma frame links to FigmaClient, other URLs to WKWebView)
         if let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            (text.hasPrefix("http://") || text.hasPrefix("https://") || text.hasPrefix("localhost:")),
            URL(string: text.contains("://") ? text : "http://\(text)") != nil {
-            Task { await loadWebURL(text, for: slot, preset: devicePreset) }
+            if FigmaClient.isFigmaFrameURL(text) {
+                Task { await loadFigmaFrame(urlString: text, scale: 2.0, for: slot) }
+            } else {
+                Task { await loadWebURL(text, for: slot, preset: devicePreset) }
+            }
             return
         }
 
@@ -1849,6 +1853,23 @@ final class ParityViewModel {
 
         guard host == "compare" || query["a"] != nil || query["b"] != nil else { return }
 
+        if let fullPageParam = query["fullpage"] {
+            webFullPage = (fullPageParam == "1" || fullPageParam.lowercased() == "true")
+        }
+        if let scaleParam = query["scale"], let parsedScale = Double(scaleParam) {
+            customViewportScale = max(1.0, min(3.0, parsedScale))
+        }
+        if let vp = query["viewport"] {
+            let parts = vp.lowercased().split(separator: "x")
+            if parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) {
+                customViewportWidth = max(200, min(4096, w))
+                customViewportHeight = max(200, min(4096, h))
+                isRestoringSession = true
+                devicePreset = .custom
+                isRestoringSession = false
+            }
+        }
+
         if let rawA = query["a"] {
             await loadDeepLinkTarget(rawA, slot: .reference)
         }
@@ -1871,12 +1892,18 @@ final class ParityViewModel {
         }
         if query["autoscan"] == "1" || query["autoscan"]?.lowercased() == "true" {
             autoDetectDefects()
+            showInspector = true
+            inspectorTab = .issues
         }
     }
 
     private func loadDeepLinkTarget(_ raw: String, slot: SourceSlot) async {
         let lower = raw.lowercased()
-        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+        if lower == "simulator" || lower.hasPrefix("simulator://") {
+            await captureBootedSimulator(for: slot)
+        } else if FigmaClient.isFigmaFrameURL(raw) {
+            await loadFigmaFrame(urlString: raw, scale: customViewportScale, for: slot)
+        } else if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             await loadWebURL(raw, for: slot, preset: devicePreset)
         } else {
             let fileURL = raw.hasPrefix("file://") ? (URL(string: raw) ?? URL(fileURLWithPath: raw)) : URL(fileURLWithPath: raw)
@@ -1914,6 +1941,8 @@ final class ParityViewModel {
             let url = urls[0]
             if url.isFileURL {
                 Task { await loadFile(url: url, for: preferredSlot) }
+            } else if FigmaClient.isFigmaFrameURL(url.absoluteString) {
+                Task { await loadFigmaFrame(urlString: url.absoluteString, scale: 2.0, for: preferredSlot) }
             } else {
                 Task { await loadWebURL(url.absoluteString, for: preferredSlot, preset: devicePreset) }
             }

@@ -206,6 +206,25 @@ assert lines[3]["result"]["content"][0]["text"] == "parity://demo?tokens=tailwin
 PY
 echo "✓ Native parity mcp JSON-RPC server verified (initialize, tools/list, parity_diff, parity_open)"
 
+echo "=== 8b. Local HTML WebKit capture at exact viewport & Retina scale ==="
+cat > "$WORK/proto-a.html" <<'HTML'
+<!doctype html><html><body style="margin:0;width:400px;height:300px;background:#0f172a;display:flex;align-items:center;justify-content:center"><div style="width:160px;height:48px;border-radius:10px;background:#38bdf8"></div></body></html>
+HTML
+cat > "$WORK/proto-b.html" <<'HTML'
+<!doctype html><html><body style="margin:0;width:400px;height:300px;background:#0f172a;display:flex;align-items:center;justify-content:center"><div style="width:160px;height:48px;border-radius:10px;background:#6366f1"></div></body></html>
+HTML
+"$CLI" diff "$WORK/proto-a.html" "$WORK/proto-b.html" --viewport 400x300 --scale 2 --tokens tailwind --auto-detect --format json > "$WORK/html-diff.json"
+python3 - "$WORK/html-diff.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+s = d["globalSummary"]
+assert s["sizeA"]["width"] == 800 and s["sizeA"]["height"] == 600, s
+assert s["sizeB"]["width"] == 800 and s["sizeB"]["height"] == 600, s
+assert s["changedPixels"] > 1000, s
+assert len(d["annotations"]) >= 1, d["annotations"]
+PY
+echo "✓ Local HTML CLI capture verified at exact 800x600 (@2x) with defect detection"
+
 echo "=== 9. Negative CLI validation (unknown flags, NaN, out-of-range, missing files) ==="
 expect_error() {
   set +e

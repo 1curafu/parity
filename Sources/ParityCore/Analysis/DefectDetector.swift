@@ -348,6 +348,13 @@ public enum DefectDetector {
                         metrics.meanDeltaE
                     )
                 }
+            } else if colorShift < 1.5 && tokenLabelA == tokenLabelB {
+                title = "\(zone) visual mismatch"
+                note = String(
+                    format: "Layout / typography drift · %.0f%% match (mean ΔE %.1f).",
+                    metrics.matchPercentage,
+                    metrics.meanDeltaE
+                )
             } else {
                 title = colorShift >= 8.0 ? "\(zone) color / style drift" : "\(zone) visual mismatch"
                 note = String(

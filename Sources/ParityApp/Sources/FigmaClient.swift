@@ -37,6 +37,10 @@ enum FigmaClient {
         }
     }
 
+    static func isFigmaFrameURL(_ raw: String) -> Bool {
+        (try? parseURL(raw)) != nil
+    }
+
     static func parseURL(_ raw: String) throws -> ParsedLink {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
@@ -45,13 +49,18 @@ enum FigmaClient {
             throw FigmaError.invalidURL
         }
         let segments = url.pathComponents.filter { $0 != "/" }
-        // Matches /design/<key>/..., /file/<key>/..., /proto/<key>/..., /board/<key>/...
+        // Matches /design/<key>/..., /design/<key>/branch/<branchKey>/..., /file/<key>/..., /proto/<key>/..., /board/<key>/...
         guard segments.count >= 2,
               ["design", "file", "proto", "board"].contains(segments[0].lowercased()),
               !segments[1].isEmpty else {
             throw FigmaError.invalidURL
         }
-        let fileKey = segments[1]
+        let fileKey: String
+        if segments.count >= 4, segments[2].lowercased() == "branch", !segments[3].isEmpty {
+            fileKey = segments[3]
+        } else {
+            fileKey = segments[1]
+        }
 
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         guard let rawNode = comps?.queryItems?.first(where: { $0.name.lowercased() == "node-id" })?.value,
@@ -61,6 +70,28 @@ enum FigmaClient {
         // Figma URLs use `12-34` while REST API accepts `12:34`
         let normalizedNode = rawNode.replacingOccurrences(of: "-", with: ":")
         return ParsedLink(fileKey: fileKey, nodeId: normalizedNode, canonicalURL: trimmed)
+    }
+
+    private static func fetchNodeName(fileKey: String, nodeId: String, token: String) async -> String? {
+        guard var comps = URLComponents(string: "https://api.figma.com/v1/files/\(fileKey)/nodes") else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "ids", value: nodeId),
+            URLQueryItem(name: "depth", value: "1")
+        ]
+        guard let url = comps.url else { return nil }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.setValue(token, forHTTPHeaderField: "X-Figma-Token")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let nodes = json["nodes"] as? [String: Any],
+              let entry = (nodes[nodeId] as? [String: Any]) ?? nodes.values.compactMap({ $0 as? [String: Any] }).first,
+              let doc = entry["document"] as? [String: Any],
+              let name = doc["name"] as? String else {
+            return nil
+        }
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     static func fetchFrame(
@@ -82,6 +113,7 @@ enum FigmaClient {
         var req = URLRequest(url: comps.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue(cleanToken, forHTTPHeaderField: "X-Figma-Token")
 
+        async let nameLookup = fetchNodeName(fileKey: fileKey, nodeId: nodeId, token: cleanToken)
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             let msg = String(data: data, encoding: .utf8)?.prefix(160) ?? "Unauthorized"
@@ -107,6 +139,8 @@ enum FigmaClient {
         guard let buf = PixelBuffer.loadImageFile(at: tmpURL) else {
             throw FigmaError.decodeFailed
         }
-        return (buf, "Figma \(nodeId) @\(Int(safeScale))x")
+        let resolvedName = await nameLookup
+        let displayLabel = resolvedName.map { "\($0) @\(Int(safeScale))x" } ?? "Figma \(nodeId) @\(Int(safeScale))x"
+        return (buf, displayLabel)
     }
 }

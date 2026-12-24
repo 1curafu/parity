@@ -125,9 +125,12 @@ enum CLISourceLoader {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
         }
 
+        let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetPixelW = Double(w) * max(1.0, min(4.0, scale))
         let snapConfig = WKSnapshotConfiguration()
         snapConfig.rect = CGRect(x: 0, y: 0, width: w, height: h)
-        snapConfig.snapshotWidth = NSNumber(value: Int((Double(w) * max(1.0, scale)).rounded()))
+        snapConfig.snapshotWidth = NSNumber(value: targetPixelW / Double(backingScale))
+        snapConfig.afterScreenUpdates = true
 
         var capturedImage: NSImage?
         var snapErr: Error?
@@ -148,9 +151,16 @@ enum CLISourceLoader {
         if let snapErr {
             throw CLICaptureError.webCaptureFailed("Snapshot failed for '\(urlString)': \(snapErr.localizedDescription)")
         }
-        guard let nsImg = capturedImage,
-              let cg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let buf = PixelBuffer.from(cgImage: cg) else {
+        guard let nsImg = capturedImage else {
+            throw CLICaptureError.webCaptureFailed("Could not decode WebView snapshot for '\(urlString)'.")
+        }
+        let extractedCG: CGImage?
+        if let bestRep = nsImg.representations.compactMap({ $0 as? NSBitmapImageRep }).max(by: { $0.pixelsWide < $1.pixelsWide }) {
+            extractedCG = bestRep.cgImage
+        } else {
+            extractedCG = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        guard let cg = extractedCG, let buf = PixelBuffer.from(cgImage: cg) else {
             throw CLICaptureError.webCaptureFailed("Could not decode WebView snapshot for '\(urlString)'.")
         }
         return buf
@@ -192,6 +202,19 @@ enum CLISourceLoader {
             return (buf, desc)
         }
         let url = URL(fileURLWithPath: spec)
+        let ext = url.pathExtension.lowercased()
+        if ext == "html" || ext == "htm" {
+            let buf = try MainActor.assumeIsolated {
+                try captureWebURL(url.absoluteString, logicalWidth: viewportWidth, logicalHeight: viewportHeight, scale: scale)
+            }
+            let desc = SourceDescriptor(
+                slot: slot,
+                kind: .htmlFile(path: spec, preset: .custom),
+                displayName: url.lastPathComponent,
+                pixelSize: buf.size
+            )
+            return (buf, desc)
+        }
         guard let loaded = PixelBuffer.loadImageFile(at: url) else {
             throw CLICaptureError.webCaptureFailed("Could not load image at '\(spec)'.")
         }

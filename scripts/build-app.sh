@@ -53,32 +53,44 @@ xcodebuild \
   build
 
 BUILT_APP="$DERIVED/Build/Products/$CONFIG/Parity.app"
-rm -rf "$OUT_APP"
-cp -R "$BUILT_APP" "$OUT_APP"
+SIGN_STAGE="$(mktemp -d /tmp/parity-sign-XXXXXX)"
+cleanup_stage() {
+  rm -rf "$SIGN_STAGE"
+}
+trap cleanup_stage EXIT
+STAGED_APP="$SIGN_STAGE/Parity.app"
+ditto --norsrc "$BUILT_APP" "$STAGED_APP"
 
 CLI_BIN="$ROOT_DIR/.build/release/parity"
 ENTITLEMENTS="$ROOT_DIR/Sources/ParityApp/Parity.entitlements"
 if [ -x "$CLI_BIN" ]; then
   echo "→ Bundling 'parity' CLI into Parity.app/Contents/Resources/parity..."
-  cp "$CLI_BIN" "$OUT_APP/Contents/Resources/parity"
-  chmod +x "$OUT_APP/Contents/Resources/parity"
-  codesign --force --sign - --timestamp=none "$OUT_APP/Contents/Resources/parity"
+  cp "$CLI_BIN" "$STAGED_APP/Contents/Resources/parity"
+  chmod +x "$STAGED_APP/Contents/Resources/parity"
 fi
-if [ -d "$OUT_APP/Contents/Frameworks/ParityCore.framework" ]; then
-  codesign --force --sign - --timestamp=none "$OUT_APP/Contents/Frameworks/ParityCore.framework"
+# Strip Finder/iCloud extended attributes in a local non-FileProvider stage before codesigning.
+xattr -cr "$STAGED_APP" 2>/dev/null || true
+if [ -x "$STAGED_APP/Contents/Resources/parity" ]; then
+  codesign --force --sign - --timestamp=none "$STAGED_APP/Contents/Resources/parity"
 fi
-codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$OUT_APP"
+if [ -d "$STAGED_APP/Contents/Frameworks/ParityCore.framework" ]; then
+  codesign --force --sign - --timestamp=none "$STAGED_APP/Contents/Frameworks/ParityCore.framework"
+fi
+codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$STAGED_APP"
+codesign --verify --deep --strict "$STAGED_APP"
+
+rm -rf "$OUT_APP"
+ditto --norsrc "$STAGED_APP" "$OUT_APP"
 
 echo "✓ Built: $OUT_APP"
 
 if [ "$MAKE_DMG" = true ]; then
-  DMG_STAGE="$ROOT_DIR/.build/dmg-stage"
+  DMG_STAGE="$SIGN_STAGE/dmg-stage"
   OUT_DMG="$ROOT_DIR/.build/Parity-$CONFIG.dmg"
   rm -rf "$DMG_STAGE" "$OUT_DMG"
   mkdir -p "$DMG_STAGE"
-  cp -R "$OUT_APP" "$DMG_STAGE/Parity.app"
+  ditto --norsrc "$STAGED_APP" "$DMG_STAGE/Parity.app"
   ln -s /Applications "$DMG_STAGE/Applications"
   hdiutil create -volname "Parity" -srcfolder "$DMG_STAGE" -ov -format UDZO "$OUT_DMG" >/dev/null
-  rm -rf "$DMG_STAGE"
   echo "✓ Packaged DMG: $OUT_DMG"
 fi

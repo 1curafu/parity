@@ -238,10 +238,10 @@ func renderFrame(splitFrac: Double, heatAlpha: Double, showDefectBox: Bool) -> C
     // Subtle crisp frame border
     drawRoundedRect(ctx, rect: fittedRect, radius: 8, fill: nil, stroke: hairline, lineWidth: 1.0)
 
-    // Bottom status bar (exact measured DemoPairGenerator telemetry)
+    // Bottom status bar (exact measured DemoPairGenerator v2 telemetry)
     let statusText = isHeat
-        ? "CIE Lab Diff Heatmap  ·  ΔE ≥ 2.5  ·  SSIM 0.879  ·  WCAG 8.9→5.1  ·  APCA Lc +61→-79"
-        : String(format: "120Hz Metal Split Curtain (%d%%)  ·  Reference A vs Build B  ·  Zero Telemetry", Int((splitFrac * 100).rounded()))
+        ? "CIE Lab Diff Heatmap  ·  ΔE ≥ 2.5  ·  MSSIM 0.966  ·  WCAG 8.9→5.1  ·  APCA Lc +61→-79"
+        : String(format: "120Hz Metal Split (%d%%)  ·  Figma · Web · Sim · 244 Tailwind · parity mcp", Int((splitFrac * 100).rounded()))
     drawString(
         statusText,
         at: .zero,
