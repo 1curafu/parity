@@ -6,31 +6,177 @@ on:
   pull_request:
     branches: [main, develop]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
 jobs:
-  core-and-cli:
-    name: ParityCore Tests & CLI Smoke
-    runs-on: macos-15
+  hygiene-and-lint:
+    name: Hygiene, SemVer Sync & Lint
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run Swift unit & Metal tests
-        run: swift test
-      - name: Verify headless CLI (demo + tokens + batch + junit)
+
+      - name: Verify SemVer version sync across VERSION, Xcode, CLI, SARIF & manifest
+        run: ./scripts/bump-version.sh --check
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck -S warning scripts/*.sh
+
+      - name: Validate JSON configs
         run: |
-          swift run parity --version
-          swift run parity demo --tokens tailwind --out /tmp/parity-ci-demo
-          mkdir -p /tmp/parity-ci-ref /tmp/parity-ci-build
-          cp /tmp/parity-ci-demo/full-reference.png /tmp/parity-ci-ref/deploy.png
-          cp /tmp/parity-ci-demo/full-reference.png /tmp/parity-ci-build/deploy.png
-          swift run parity batch /tmp/parity-ci-ref /tmp/parity-ci-build --format junit --out /tmp/parity-ci-batch
+          python3 -m json.tool release-please-config.json >/dev/null
+          python3 -m json.tool .release-please-manifest.json >/dev/null
+
+      - name: Open-source repository hygiene check
+        run: |
+          if grep -rnIE '/Users/|gho_|sk-[A-Za-z0-9]{20,}' Sources Tests scripts .github *.md LICENSE Package.swift project.yml Parity.xcodeproj; then
+            echo "::error::Found prohibited local path or credential pattern in tracked files"
+            exit 1
+          fi
+          if find . -maxdepth 3 \( -name "*.dmg" -o -name "*.app" \) -not -path "./.git/*" | grep -q .; then
+            echo "::error::Binary app/DMG artifacts must not be committed to git"
+            exit 1
+          fi
+          echo "✓ Repository hygiene check passed"
+
+  core-and-cli:
+    name: Core Tests & Headless CLI E2E
+    runs-on: macos-15
+    needs: [hygiene-and-lint]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Swift unit, hardening & Metal tests
+        run: swift test
+
+      - name: Build release parity CLI
+        run: swift build -c release --product parity
+
+      - name: Run full CLI E2E suite (version, demo, diff, SARIF, batch, JUnit, baselines)
+        run: |
+          set -euo pipefail
+          CLI=".build/release/parity"
+          EXPECTED_VER="$(tr -d '[:space:]' < VERSION)"
+          ACTUAL_VER="$("$CLI" --version)"
+          test "$ACTUAL_VER" = "parity $EXPECTED_VER"
+
+          WORK="/tmp/parity-ci-e2e"
+          rm -rf "$WORK" && mkdir -p "$WORK/ref" "$WORK/build"
+
+          "$CLI" demo --tokens tailwind --out "$WORK/demo"
+          test -f "$WORK/demo/DIFF_REPORT.md"
+          test -f "$WORK/demo/report.html"
+          test -f "$WORK/demo/diff-report.json"
+
+          # Verify single diff with CIEDE2000 + AA filter + SARIF
+          "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" \
+            --ciede2000 --ignore-aa --auto-detect --tokens tailwind --format sarif > "$WORK/diff.sarif"
+          python3 -m json.tool "$WORK/diff.sarif" >/dev/null
+
+          # Verify batch runner: 1 identical pass + 1 regressed fail -> exit code 2
+          cp "$WORK/demo/full-reference.png" "$WORK/ref/same.png"
+          cp "$WORK/demo/full-reference.png" "$WORK/build/same.png"
+          cp "$WORK/demo/full-reference.png" "$WORK/ref/changed.png"
+          cp "$WORK/demo/full-build.png" "$WORK/build/changed.png"
+
+          set +e
+          "$CLI" batch "$WORK/ref" "$WORK/build" \
+            --tokens tailwind --fail-under 99.0 --format markdown --out "$WORK/batch-report" > "$WORK/batch-summary.md"
+          RC=$?
+          set -e
+          test "$RC" -eq 2
+          test -f "$WORK/batch-report/index.html"
+          test -f "$WORK/batch-report/junit.xml"
+          test -f "$WORK/batch-report/batch-report.json"
+
+          # Publish readable table to GitHub Actions Job Summary
+          {
+            echo "## Parity CLI Batch E2E Report (\`parity $EXPECTED_VER\`)"
+            cat "$WORK/batch-summary.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Verify --update-baselines heals the suite and subsequent JUnit run exits 0
+          "$CLI" batch "$WORK/ref" "$WORK/build" --update-baselines --fail-under 99.0
+          "$CLI" batch "$WORK/ref" "$WORK/build" --fail-under 99.0 --format junit > "$WORK/pass-junit.xml"
+          grep -q 'failures="0"' "$WORK/pass-junit.xml"
+          echo "✓ Full CLI E2E suite passed"
+
+      - name: Upload CI batch report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-cli-batch-report
+          retention-days: 7
+          path: |
+            /tmp/parity-ci-e2e/batch-report
+            /tmp/parity-ci-e2e/diff.sarif
+            /tmp/parity-ci-e2e/pass-junit.xml
 
   build-app:
-    name: Build Parity.app
+    name: Build Parity.app (Debug & Release)
     runs-on: macos-15
+    needs: [hygiene-and-lint]
     steps:
       - uses: actions/checkout@v4
+
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Build Debug Parity.app (with bundled CLI)
-        run: ./scripts/build-app.sh Debug
-      - name: Verify code signature
-        run: codesign --verify --deep --strict .build/Parity.app
+
+      - name: Build Debug Parity.app (with bundled CLI) and enforce zero Swift warnings
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh Debug 2>&1 | tee /tmp/parity-debug-build.log
+          if grep -E 'Sources/.*\.swift:[0-9]+:[0-9]+: warning:' /tmp/parity-debug-build.log; then
+            echo "::error::Swift compiler warnings detected in Debug build"
+            exit 1
+          fi
+
+      - name: Verify Debug code signature and bundled parity CLI
+        run: |
+          codesign --verify --deep --strict .build/Parity.app
+          EXPECTED_VER="$(tr -d '[:space:]' < VERSION)"
+          BUNDLED_VER="$(.build/Parity.app/Contents/Resources/parity --version)"
+          test "$BUNDLED_VER" = "parity $EXPECTED_VER"
+          echo "✓ Verified signed Parity.app with bundled $BUNDLED_VER"
+
+      - name: Verify Release compilation (optimized -O, #if !DEBUG)
+        run: |
+          set -euo pipefail
+          DERIVED=".build/DerivedDataRelease"
+          xcodebuild \
+            -project Parity.xcodeproj \
+            -scheme Parity \
+            -configuration Release \
+            -derivedDataPath "$DERIVED" \
+            OBJROOT="$DERIVED/Build/Intermediates.noindex" \
+            SYMROOT="$DERIVED/Build/Products" \
+            CONFIGURATION_BUILD_DIR="$DERIVED/Build/Products/Release" \
+            build 2>&1 | tee /tmp/parity-release-build.log
+          if grep -E 'Sources/.*\.swift:[0-9]+:[0-9]+: warning:' /tmp/parity-release-build.log; then
+            echo "::error::Swift compiler warnings detected in Release build"
+            exit 1
+          fi
+          codesign --verify --deep --strict "$DERIVED/Build/Products/Release/Parity.app"
+          echo "✓ Release Parity.app compiled with 0 warnings and valid signature"
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    needs: [hygiene-and-lint, core-and-cli, build-app]
+    if: always()
+    steps:
+      - name: Verify all required CI jobs passed
+        run: |
+          if [ "${{ needs.hygiene-and-lint.result }}" != "success" ] || \
+             [ "${{ needs.core-and-cli.result }}" != "success" ] || \
+             [ "${{ needs.build-app.result }}" != "success" ]; then
+            echo "One or more CI jobs failed:"
+            echo "  hygiene-and-lint: ${{ needs.hygiene-and-lint.result }}"
+            echo "  core-and-cli:     ${{ needs.core-and-cli.result }}"
+            echo "  build-app:        ${{ needs.build-app.result }}"
+            exit 1
+          fi
+          echo "✓ All Parity CI gates passed"

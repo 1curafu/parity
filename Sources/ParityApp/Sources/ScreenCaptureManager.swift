@@ -11,6 +11,11 @@ struct SendablePixelBufferBox: @unchecked Sendable {
     let pixelBuffer: CVPixelBuffer
 }
 
+private final class SendableShareableContentBox: @unchecked Sendable {
+    let content: SCShareableContent
+    init(_ content: SCShareableContent) { self.content = content }
+}
+
 struct CapturableWindowInfo: Identifiable, Hashable, Sendable {
     let id: CGWindowID
     let processID: pid_t
@@ -50,8 +55,13 @@ final class ScreenCaptureManager {
         }
     }
 
-    func refreshWindows() async throws -> [CapturableWindowInfo] {
+    private nonisolated static func fetchShareableContent() async throws -> SendableShareableContentBox {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        return SendableShareableContentBox(content)
+    }
+
+    func refreshWindows() async throws -> [CapturableWindowInfo] {
+        let content = try await Self.fetchShareableContent().content
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
         var lookup: [CGWindowID: SCWindow] = [:]

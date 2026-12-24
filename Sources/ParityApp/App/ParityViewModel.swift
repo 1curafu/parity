@@ -312,7 +312,9 @@ final class ParityViewModel {
     private func applyEditSnapshot(_ snap: StudioEditSnapshot, actionName: String) {
         let current = captureEditSnapshot()
         undoManager.registerUndo(withTarget: self) { target in
-            target.applyEditSnapshot(current, actionName: actionName)
+            MainActor.assumeIsolated {
+                target.applyEditSnapshot(current, actionName: actionName)
+            }
         }
         undoManager.setActionName(actionName)
 
@@ -335,7 +337,9 @@ final class ParityViewModel {
     private func recordUndoState(actionName: String) {
         let prev = captureEditSnapshot()
         undoManager.registerUndo(withTarget: self) { target in
-            target.applyEditSnapshot(prev, actionName: actionName)
+            MainActor.assumeIsolated {
+                target.applyEditSnapshot(prev, actionName: actionName)
+            }
         }
         undoManager.setActionName(actionName)
         syncUndoFlags()

@@ -1,14 +1,25 @@
-name: Release
+name: Package macOS Release (Manual)
 
+# Manual workflow so automated SemVer releases never attach unsigned DMG installers
+# until Developer ID signing & Apple Notarization are ready.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional GitHub release tag (e.g. v1.0.0) to attach DMG to"
+        required: false
+        default: ""
+      attach_to_release:
+        description: "Upload DMG & SHA-256 to the specified GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
-  release-macos:
-    name: Build & Package macOS Release
+  package-macos:
+    name: Build Release Parity.app + DMG
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -16,26 +27,39 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Run full test suite
-        run: swift test
+      - name: Verify version sync and tests
+        run: |
+          ./scripts/bump-version.sh --check
+          swift test
 
       - name: Build Release Parity.app + DMG (with bundled parity CLI)
         run: ./scripts/build-app.sh Release --dmg
 
-      - name: Generate SHA-256 checksums
+      - name: Generate SHA-256 checksum
         run: |
           cd .build
-          shasum -a 256 Parity-Release.dmg > Parity-Release.dmg.sha256
-          cat Parity-Release.dmg.sha256
+          VER="$(tr -d '[:space:]' < ../VERSION)"
+          mv Parity-Release.dmg "Parity-${VER}-macOS.dmg"
+          shasum -a 256 "Parity-${VER}-macOS.dmg" > "Parity-${VER}-macOS.dmg.sha256"
+          cat "Parity-${VER}-macOS.dmg.sha256"
 
-      # To enable Apple Developer ID signing & Notarization, configure repository secrets:
-      # DEVELOPER_ID_CERT_P12, DEVELOPER_ID_CERT_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD
-      # then sign Parity.app with Developer ID Application + hardened runtime and submit via `xcrun notarytool submit --wait`.
+      # Optional Apple Developer ID signing & Notarization:
+      # Configure DEVELOPER_ID_CERT_P12, DEVELOPER_ID_CERT_PASSWORD, APPLE_ID,
+      # APPLE_TEAM_ID, and APPLE_APP_SPECIFIC_PASSWORD secrets, sign Parity.app
+      # with hardened runtime, then run `xcrun notarytool submit --wait`.
 
-      - name: Upload release artifacts
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Parity-macOS-${{ github.ref_name }}
+          name: Parity-macOS-Release
+          retention-days: 14
           path: |
-            .build/Parity-Release.dmg
-            .build/Parity-Release.dmg.sha256
+            .build/Parity-*-macOS.dmg
+            .build/Parity-*-macOS.dmg.sha256
+
+      - name: Attach DMG to GitHub Release (opt-in)
+        if: ${{ inputs.attach_to_release && inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" .build/Parity-*-macOS.dmg .build/Parity-*-macOS.dmg.sha256 --clobber

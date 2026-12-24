@@ -19,7 +19,7 @@ All notable changes to Parity are documented in this file.
   - Multi-window studio support (`⌘N`), `.parity` Finder document association with embedded PNG assets, Recent Sessions, **`parity://` deep-links**, and 1-click **Install `parity` CLI** from bundled binary.
   - Animated GIF & MP4 comparison export, full-page scroll WKWebView captures with dark/light color-scheme emulation, automatic web reload on `Web Viewport` change, EXIF orientation handling, and animated GIF/WebP input decoding.
   - Contextual on-canvas Mode HUD, resizable Inspector drawer, defect search & severity filters, interactive **Parity Playbook** in-app guide (`⌘/`), and precision dual-tone `AppIcon.icns`.
-- **Headless CLI (`parity 1.2.0`):**
+- **Headless CLI (`parity 1.0.0`):**
   - Full `parity diff`, **`parity batch`** (recursive folder diff + `--update-baselines`), and `parity demo` commands with `--tokens`, `--ciede2000`, `--exact`, `--ignore-aa`, `--ignore`, `--auto-align`, `--auto-detect`, `--fail-under`, `--format text|json|sarif|junit|markdown`, and `--version`.
 - **CI & Packaging:**
   - Updated GitHub Actions CI ([ci.yml](.github/workflows/ci.yml)), Release DMG workflow ([release.yml](.github/workflows/release.yml)), and CLI-bundling [build-app.sh](scripts/build-app.sh) (`--dmg`).

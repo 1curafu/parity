@@ -1,7 +1,7 @@
 import Foundation
 import ParityCore
 
-private let parityCLIVersion = "1.2.0"
+private let parityCLIVersion = "1.0.0" // x-release-please-version
 
 private func printUsage() {
     let text = """
