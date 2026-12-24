@@ -123,7 +123,7 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
         snapConfig.snapshotWidth = NSNumber(value: Double(preset.pixelSize.width) / Double(backingScale))
         snapConfig.afterScreenUpdates = true
 
-        let nsImage: NSImage = try await withCheckedThrowingContinuation { continuation in
+        let cg: CGImage = try await withCheckedThrowingContinuation { continuation in
             var resumed = false
             let snapTimeout = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(12))
@@ -138,22 +138,25 @@ final class WebPrototypeLoader: NSObject, WKNavigationDelegate {
                 if let error {
                     continuation.resume(throwing: error)
                 } else if let image {
-                    continuation.resume(returning: image)
+                    // Prefer highest-resolution bitmap representation directly (avoids backing-scale ambiguity & NSImage Sendable warnings).
+                    let extracted: CGImage?
+                    if let bestRep = image.representations.compactMap({ $0 as? NSBitmapImageRep }).max(by: { $0.pixelsWide < $1.pixelsWide }) {
+                        extracted = bestRep.cgImage
+                    } else {
+                        extracted = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                    }
+                    if let extracted {
+                        continuation.resume(returning: extracted)
+                    } else {
+                        continuation.resume(throwing: WebLoadError.snapshotFailed)
+                    }
                 } else {
                     continuation.resume(throwing: WebLoadError.snapshotFailed)
                 }
             }
         }
 
-        // Prefer highest-resolution bitmap representation directly (avoids backing-scale ambiguity).
-        let cgImage: CGImage?
-        if let bestRep = nsImage.representations.compactMap({ $0 as? NSBitmapImageRep }).max(by: { $0.pixelsWide < $1.pixelsWide }) {
-            cgImage = bestRep.cgImage
-        } else {
-            cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        }
-
-        guard let cg = cgImage, let buffer = PixelBuffer.from(cgImage: cg) else {
+        guard let buffer = PixelBuffer.from(cgImage: cg) else {
             throw WebLoadError.snapshotFailed
         }
         return buffer
