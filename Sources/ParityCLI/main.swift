@@ -10,6 +10,8 @@ private func printUsage() {
     USAGE:
       parity diff <reference-image> <build-image> [options]
       parity batch <reference-dir> <build-dir> [options]
+      parity open <reference> <build> [--mode <m>] [--auto-align] [--auto-scan] [--tokens <spec>] [--print-url]
+      parity open demo [--tokens <file|tailwind>] [--print-url]
       parity demo [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
 
     OPTIONS:
@@ -20,8 +22,10 @@ private func printUsage() {
       --ignore <x,y,w,h>      Exclude normalized [0..1] or pixel rect (repeatable)
       --tokens <file|tailwind> Map measured colors to design tokens (W3C DTCG, Tailwind, or flat JSON)
       --auto-align            Automatically estimate and compensate 2D pixel shift
-      --auto-detect           Automatically detect and annotate visual defect clusters
+      --auto-detect           Automatically detect and annotate visual defect clusters (--auto-scan alias)
       --max-defects <int>     Max auto-detected defect clusters (default: 8)
+      --mode <mode>           (open) Initial viewport mode: split | onion | diff | side-by-side
+      --print-url             (open) Print the parity:// deep-link URL without launching Parity.app
       --update-baselines      (batch) Copy new/changed build images into <reference-dir>
       --out <dir>             Write full AI bundle (DIFF_REPORT.md, report.html, JSON, JUnit, crops)
       --fail-under <pct>      Exit with code 2 if Match % is below this threshold (0..100)
@@ -63,6 +67,8 @@ private struct ParsedOptions {
     var autoAlign = false
     var autoDetect = false
     var maxDefects = 8
+    var openMode: String?
+    var printURLOnly = false
     var updateBaselines = false
     var outDirPath: String?
     var failUnder: Double?
@@ -142,6 +148,67 @@ private func sanitizeSubfolderName(_ relativePath: String) -> String {
     }
     let clean = String(mapped).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
     return clean.isEmpty ? "screen" : clean
+}
+
+private func resolveDeepLinkTarget(_ raw: String) -> String {
+    let lower = raw.lowercased()
+    if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("file://") {
+        return raw
+    }
+    return URL(fileURLWithPath: raw).standardizedFileURL.path
+}
+
+private func runOpen(options: ParsedOptions) throws -> Int32 {
+    var components = URLComponents()
+    components.scheme = "parity"
+    var items: [URLQueryItem] = []
+
+    if options.positional.count == 1 && options.positional[0].lowercased() == "demo" {
+        components.host = "demo"
+    } else if options.positional.count == 2 {
+        components.host = "compare"
+        items.append(URLQueryItem(name: "a", value: resolveDeepLinkTarget(options.positional[0])))
+        items.append(URLQueryItem(name: "b", value: resolveDeepLinkTarget(options.positional[1])))
+        if let mode = options.openMode {
+            items.append(URLQueryItem(name: "mode", value: mode))
+        }
+        if options.autoAlign {
+            items.append(URLQueryItem(name: "autoAlign", value: "1"))
+        }
+        if options.autoDetect {
+            items.append(URLQueryItem(name: "autoScan", value: "1"))
+        }
+    } else {
+        throw CLIError.usage("Usage: parity open <reference> <build> [--mode split|onion|diff|side-by-side] [--auto-align] [--auto-scan] [--tokens <spec>] [--print-url]\n       parity open demo [--tokens <spec>] [--print-url]")
+    }
+
+    if let spec = options.tokensSpec, !spec.isEmpty {
+        let resolvedSpec = spec.lowercased() == "tailwind" ? "tailwind" : resolveDeepLinkTarget(spec)
+        items.append(URLQueryItem(name: "tokens", value: resolvedSpec))
+    }
+    if !items.isEmpty {
+        components.queryItems = items
+    }
+
+    guard let deepLinkURL = components.url else {
+        throw CLIError.usage("Failed to construct parity:// deep-link URL.")
+    }
+
+    if options.printURLOnly {
+        print(deepLinkURL.absoluteString)
+        return 0
+    }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    process.arguments = [deepLinkURL.absoluteString]
+    try process.run()
+    process.waitUntilExit()
+    if process.terminationStatus != 0 {
+        throw CLIError.usage("Failed to launch Parity.app for URL '\(deepLinkURL.absoluteString)' (exit \(process.terminationStatus)).")
+    }
+    print("Opened in Parity.app: \(deepLinkURL.absoluteString)")
+    return 0
 }
 
 private func runBatch(options: ParsedOptions, tokenMap: DesignTokenMap?) throws -> Int32 {
@@ -506,8 +573,22 @@ private func run() throws -> Int32 {
         case "--auto-align":
             opts.autoAlign = true
             i += 1
-        case "--auto-detect":
+        case "--auto-detect", "--auto-scan":
             opts.autoDetect = true
+            i += 1
+        case "--mode":
+            guard i + 1 < args.count else {
+                throw CLIError.usage("Missing value for --mode. Expected: split | onion | diff | side-by-side")
+            }
+            let rawMode = args[i + 1].lowercased()
+            let allowedModes: Set<String> = ["split", "onion", "diff", "heatmap", "sbs", "side-by-side", "sidebyside"]
+            guard allowedModes.contains(rawMode) else {
+                throw CLIError.usage("Invalid --mode '\(args[i + 1])'. Expected: split | onion | diff | side-by-side")
+            }
+            opts.openMode = rawMode
+            i += 2
+        case "--print-url":
+            opts.printURLOnly = true
             i += 1
         case "--max-defects":
             guard i + 1 < args.count, let v = Int(args[i + 1]), v >= 1 else {
@@ -552,6 +633,10 @@ private func run() throws -> Int32 {
             opts.positional.append(arg)
             i += 1
         }
+    }
+
+    if command == "open" {
+        return try runOpen(options: opts)
     }
 
     let tokenMap = try loadTokenMap(spec: opts.tokensSpec)

@@ -603,7 +603,7 @@ public enum DiffAnalyzer {
         let tokenNameA = tokenMap?.match(color: finalColorA)?.name
         let tokenNameB = tokenMap?.match(color: finalColorB)?.name
 
-        // Measure WCAG contrast inside A & B (compensating for local shift in B so both measure the same UI element).
+        // Measure WCAG 2.1 & APCA W3 contrast inside A & B (compensating for local shift in B so both measure the same UI element).
         let rawContrastA = estimateRegionContrast(
             buffer: reference,
             pixelRect: pixelRect,
@@ -624,12 +624,18 @@ public enum DiffAnalyzer {
         )
         let contrastA: Double?
         let contrastB: Double?
-        if let cA = rawContrastA, let cB = rawContrastB, max(cA, cB) >= 2.0 {
-            contrastA = cA
-            contrastB = cB
+        let apcaA: Double?
+        let apcaB: Double?
+        if let cA = rawContrastA, let cB = rawContrastB, max(cA.wcag, cB.wcag) >= 2.0 {
+            contrastA = cA.wcag
+            contrastB = cB.wcag
+            apcaA = cA.apcaLc
+            apcaB = cB.apcaLc
         } else {
             contrastA = nil
             contrastB = nil
+            apcaA = nil
+            apcaB = nil
         }
 
         // Measure rounded-rect corner radius inside A & B (for buttons, cards, badges >= 28×20px).
@@ -676,6 +682,8 @@ public enum DiffAnalyzer {
             postWarpColorDeltaE: postWarpDE,
             contrastRatioA: contrastA,
             contrastRatioB: contrastB,
+            apcaContrastA: apcaA,
+            apcaContrastB: apcaB,
             tokenNameA: tokenNameA,
             tokenNameB: tokenNameB,
             cornerRadiusA: cornerRadiusA,
@@ -683,8 +691,13 @@ public enum DiffAnalyzer {
         )
     }
 
+    private struct MeasuredRegionContrast {
+        let wcag: Double
+        let apcaLc: Double
+    }
+
     /// Samples the dominant surface color and highest-contrast legible foreground color (text/icon)
-    /// inside a region to compute real WCAG 2.1 contrast ratio.
+    /// inside a region to compute both WCAG 2.1 contrast ratio and polarity-aware APCA W3 `Lc`.
     private static func estimateRegionContrast(
         buffer: PixelBuffer,
         pixelRect: PixelRect,
@@ -693,7 +706,7 @@ public enum DiffAnalyzer {
         slot: SourceSlot,
         shiftX: Int,
         shiftY: Int
-    ) -> Double? {
+    ) -> MeasuredRegionContrast? {
         guard pixelRect.width >= 16, pixelRect.height >= 12 else { return nil }
         let invW = 1.0 / Double(contentSize.width)
         let invH = 1.0 / Double(contentSize.height)
@@ -753,6 +766,7 @@ public enum DiffAnalyzer {
         // Find the most contrasting non-noise foreground bucket (representing text or icon strokes, >= 0.6% of interior pixels).
         let minFgPixels = max(3, Int((Double(sampleCount) * 0.006).rounded()))
         var bestRatio = 1.0
+        var bestFgColor: RGBAColor?
         for bucket in buckets.values where bucket.key != bgBucket.key && bucket.count >= minFgPixels {
             let c = RGBAColor(
                 r: UInt8(bucket.r / bucket.count),
@@ -762,9 +776,12 @@ public enum DiffAnalyzer {
             let ratio = ColorMath.contrastRatio(c, bgColor)
             if ratio > bestRatio {
                 bestRatio = ratio
+                bestFgColor = c
             }
         }
-        return bestRatio >= 1.6 ? bestRatio : nil
+        guard bestRatio >= 1.6, let fg = bestFgColor else { return nil }
+        let apca = ColorMath.apcaContrast(text: fg, background: bgColor)
+        return MeasuredRegionContrast(wcag: bestRatio, apcaLc: apca)
     }
 
     /// Estimates the corner radius (px) of a solid rectangular UI component (button, pill, card) inside `pixelRect`

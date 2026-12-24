@@ -17,7 +17,11 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/parity-autoscan-dark.png" alt="Parity Dark Studio — Auto-Scan Defects, Design Tokens, Corner Radius & WCAG Contrast" width="100%" />
+  <img src="docs/assets/parity-demo.gif" alt="Parity 120Hz Split Curtain & CIE Lab Diff Heatmap Live Demo" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/parity-autoscan-dark.png" alt="Parity Dark Studio — Auto-Scan Defects, Design Tokens, Corner Radius & WCAG/APCA Contrast" width="100%" />
 </p>
 
 <p align="center">
@@ -34,8 +38,8 @@ Most visual diff tools either run in a slow browser tab, flood CI with subpixel 
 **Parity is a native Swift 6 + Metal studio built for engineers and designers:**
 - **Zero-lag 120Hz Metal GPU viewport** with Split Curtain, Onion-Skin, Light/Dark-calibrated CIE Lab Diff Heatmap, Side-by-Side sync, and Flicker A↔B.
 - **Post-warp shift &amp; color disentanglement** — pure layout offsets (`+6, +4px`) never hallucinate fake color drift.
-- **Design-system &amp; accessibility intelligence** — maps changed pixels to semantic tokens (`sky-400 → blue-600`), measures WCAG 2.1 contrast regressions (`5.9:1 AA → 2.5:1 FAIL`), estimates corner-radius changes (`~14px → ~10px`), and runs offline Apple Vision OCR text diffing.
-- **AI-native &amp; CI-ready exports** — copy structured Markdown fix prompts (`⌘E`), export standalone interactive `report.html` bundles (`⇧⌘E`), emit `SARIF 2.1.0` / `JUnit XML`, or record animated GIF/MP4 reels for PR reviews.
+- **Design-system &amp; accessibility intelligence** — maps changed pixels to semantic tokens (`sky-400 → blue-600`), measures both **WCAG 2.1** and polarity-aware **APCA W3 (`Lc`)** contrast regressions (`WCAG 5.9:1 AA → 2.5:1 FAIL · Lc -44 → -16`), estimates corner-radius changes (`~14px → ~10px`), and runs offline Apple Vision OCR text diffing.
+- **AI-native, CLI &amp; GitHub Actions ready** — copy structured Markdown fix prompts (`⌘E`), export standalone interactive `report.html` bundles (`⇧⌘E`) with direct pointer-drag scrubbing & Light/Dark toggle, emit `SARIF 2.1.0` / `JUnit XML`, open comparisons straight from terminal (`parity open`), or drop `uses: 1curafu/parity@v1` into GitHub Actions.
 - **100% local on Apple Silicon** — zero cloud uploads, zero accounts, zero telemetry.
 
 ---
@@ -55,7 +59,7 @@ Most visual diff tools either run in a slow browser tab, flood CI with subpixel 
 git clone https://github.com/1curafu/parity.git
 cd parity
 
-# 1. Run all 39 unit, hardening & live Metal GPU tests
+# 1. Run all 47 unit, APCA, hardening & live Metal GPU tests (94%+ ParityCore coverage)
 swift test
 
 # 2. Build Parity.app (bundles the release 'parity' CLI inside the app)
@@ -80,6 +84,30 @@ swift run parity diff reference.png build.png \
 swift run parity batch ./baselines ./current \
   --auto-align --tokens ./tokens.json --fail-under 99.0 \
   --format junit --out ./qa-batch
+
+# Open a local screenshot vs live localhost directly in Parity.app
+parity open ./figma-card.png http://localhost:3000 --mode diff --auto-align --auto-scan --tokens tailwind
+```
+
+---
+
+## GitHub Actions Integration
+
+Drop Parity into any macOS CI workflow with the built-in composite action ([action.yml](action.yml)) — writes Markdown tables directly to the GitHub Job Summary and emits interactive `report.html`, `junit.xml`, and `SARIF 2.1.0`:
+
+```yaml
+- name: Visual Regression Check
+  uses: 1curafu/parity@v1
+  with:
+    mode: batch
+    reference: ./baselines
+    build: ./screenshots
+    tokens: tailwind
+    ciede2000: "true"
+    ignore-aa: "true"
+    auto-align: "true"
+    fail-under: "99.0"
+    out: ./parity-report
 ```
 
 ---
@@ -96,7 +124,7 @@ swift run parity batch ./baselines ./current \
 ### Precision Inspection &amp; Automatic Analysis
 - **Auto-Scan Defects (`⇧⌘A`)** — multi-threaded connected-component clustering over CIE Lab ΔE with ranked defect cards and inline cropped A/B previews.
 - **Design Token Mapper (`--tokens`)** — loads W3C DTCG (`$value`), Style Dictionary (`value`), nested Tailwind JSON, or flat hex/`rgb()`/`rgba()` JSON (plus a built-in Tailwind preset).
-- **WCAG Contrast &amp; Corner Radius Detection** — automatically measures foreground/background contrast drops and rounded-rect radius drift.
+- **WCAG 2.1 + APCA W3 Contrast &amp; Corner Radius Detection** — automatically measures foreground/background contrast drops (both WCAG ratio and polarity-aware APCA `Lc`) plus rounded-rect radius drift.
 - **Offline Apple Vision OCR Diff** — non-blocking background text diffing inside defect regions.
 - **Ignore Masks (`G`) &amp; Antialiasing Filter** — exclude dynamic regions (clocks, cursors, banners) and suppress 1px subpixel font fringes.
 - **Spatial Auto-Align (`⇧⌘G`)**, **Pixel Caliper (`M`)** with `Shift` axis-lock, and **8× Pixel Loupe (`Z`)**.
@@ -128,7 +156,7 @@ open "parity://compare?a=/path/to/ref.png&b=http://localhost:3000&mode=diff&auto
 - **Detected Local Shift:** Build B element is shifted `+6px right, +4px down` relative to Reference A
 - **Changed Color Token:** Reference `#38BDF8` (`sky-400`) → Build `#2563EB` (`blue-600`) (ΔE 63.9)
 - **Corner Radius:** `~14px → ~10px`
-- **WCAG Contrast:** 8.90:1 (AAA) → 5.10:1 (AA)
+- **Contrast:** WCAG 8.86:1 (AAA) → 5.08:1 (AA) · APCA Lc +61 (UI) → -79 (Body)
 ```
 
 ---
@@ -138,6 +166,8 @@ open "parity://compare?a=/path/to/ref.png&b=http://localhost:3000&mode=diff&auto
 ```text
 parity diff  <reference-image> <build-image> [options]
 parity batch <reference-dir>   <build-dir>   [options]
+parity open  <reference> <build> [--mode <m>] [--auto-align] [--auto-scan] [--tokens <spec>] [--print-url]
+parity open  demo [--tokens <file|tailwind>] [--print-url]
 parity demo  [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
 
   --threshold <ΔE>          CIE Lab ΔE threshold (default: 2.5; 0 = exact pixel match)
@@ -147,7 +177,9 @@ parity demo  [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
   --ignore <x,y,w,h>        Normalized [0..1] or pixel ignore rect (repeatable)
   --tokens <file|tailwind>  Map measured colors to design tokens (W3C DTCG, Tailwind, flat JSON)
   --auto-align              Solve global 2D alignment offset before diffing
-  --auto-detect             Detect and rank defect clusters automatically
+  --auto-detect             Detect and rank defect clusters automatically (--auto-scan alias)
+  --mode <mode>             (open) Initial viewport mode: split | onion | diff | side-by-side
+  --print-url               (open) Print parity:// URL without launching Parity.app
   --update-baselines        (batch) Copy new or changed build images into <reference-dir>
   --fail-under <percent>    Exit with code 2 when match % is below threshold
   --format <fmt>            text | json | sarif | junit | markdown

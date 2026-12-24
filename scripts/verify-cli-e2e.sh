@@ -36,8 +36,11 @@ test -f "$WORK/demo/full-diff-heatmap.png"
 grep -q "sky-400" "$WORK/demo/DIFF_REPORT.md"
 grep -q "blue-600" "$WORK/demo/DIFF_REPORT.md"
 grep -q "Corner Radius" "$WORK/demo/DIFF_REPORT.md"
-grep -q "WCAG Contrast" "$WORK/demo/DIFF_REPORT.md"
-echo "✓ Demo bundle, tokens, radius & WCAG verified"
+grep -q "WCAG" "$WORK/demo/DIFF_REPORT.md"
+grep -q "APCA Lc" "$WORK/demo/DIFF_REPORT.md"
+grep -q "pointerdown" "$WORK/demo/report.html"
+grep -q "toggleTheme" "$WORK/demo/report.html"
+echo "✓ Demo bundle, tokens, radius, WCAG/APCA & interactive HTML verified"
 
 echo "=== 3. Exact match (--threshold 0 --exact) on identical images ==="
 "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-reference.png" \
@@ -141,7 +144,25 @@ assert root.attrib["failures"] == "0"
 PY
 echo "✓ Batch runner (pass/fail/missing/update-baselines) verified"
 
-echo "=== 7. Negative CLI validation (unknown flags, NaN, out-of-range, missing files) ==="
+echo "=== 7. Deep-link URL builder (parity open --print-url) ==="
+OPEN_DEMO_URL="$("$CLI" open demo --tokens tailwind --print-url)"
+test "$OPEN_DEMO_URL" = "parity://demo?tokens=tailwind"
+OPEN_CMP_URL="$("$CLI" open "$WORK/demo/full-reference.png" "http://localhost:3000" --mode diff --auto-align --auto-scan --tokens tailwind --print-url)"
+python3 - "$OPEN_CMP_URL" <<'PY'
+import sys, urllib.parse
+u = urllib.parse.urlparse(sys.argv[1])
+q = urllib.parse.parse_qs(u.query)
+assert u.scheme == "parity" and u.netloc == "compare", u
+assert q["a"][0].endswith("/demo/full-reference.png"), q
+assert q["b"][0] == "http://localhost:3000", q
+assert q["mode"][0] == "diff", q
+assert q["autoAlign"][0] == "1", q
+assert q["autoScan"][0] == "1", q
+assert q["tokens"][0] == "tailwind", q
+PY
+echo "✓ parity open --print-url verified for demo & file/URL compare"
+
+echo "=== 8. Negative CLI validation (unknown flags, NaN, out-of-range, missing files) ==="
 expect_error() {
   set +e
   "$@" >/dev/null 2>&1
@@ -158,6 +179,8 @@ expect_error "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.
 expect_error "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" --fail-under nan
 expect_error "$CLI" diff "$WORK/nonexistent.png" "$WORK/demo/full-build.png"
 expect_error "$CLI" diff "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" --ignore bad,spec
+expect_error "$CLI" open "$WORK/demo/full-reference.png" "$WORK/demo/full-build.png" --mode bogus --print-url
+expect_error "$CLI" open --print-url
 echo "✓ All negative CLI edge cases reject cleanly with exit code 1"
 
 echo "✓ ALL PARITY CLI E2E CHECKS PASSED"

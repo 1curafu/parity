@@ -26,15 +26,16 @@ jobs:
       - name: Lint shell scripts with ShellCheck
         run: shellcheck -S warning scripts/*.sh
 
-      - name: Validate JSON & documentation links
+      - name: Validate YAML, JSON & documentation links
         run: |
+          ruby -ryaml -e 'Dir.glob("{action.yml,project.yml,.github/**/*.yml}").each { |f| YAML.load_file(f); puts "OK #{f}" }'
           python3 -m json.tool release-please-config.json >/dev/null
           python3 -m json.tool .release-please-manifest.json >/dev/null
           python3 scripts/check-docs-links.py
 
       - name: Open-source repository hygiene check
         run: |
-          if grep -rnIE --exclude=ci.yml '/Users/|gho_|sk-[A-Za-z0-9]{20,}' Sources Tests scripts .github *.md LICENSE Package.swift project.yml Parity.xcodeproj; then
+          if grep -rnIE --exclude=ci.yml '/Users/|gho_|sk-[A-Za-z0-9]{20,}' Sources Tests scripts .github action.yml *.md LICENSE Package.swift project.yml Parity.xcodeproj; then
             echo "::error::Found prohibited local path or credential pattern in tracked files"
             exit 1
           fi
@@ -54,7 +55,7 @@ jobs:
       - name: Run Swift unit, hardening & live Metal GPU tests with Code Coverage
         run: swift test --enable-code-coverage
 
-      - name: Generate ParityCore coverage report & enforce 80%+ gate
+      - name: Generate ParityCore coverage report & enforce 90%+ gate
         run: |
           set -euo pipefail
           CODECOV_JSON="$(swift test --show-codecov-path)"
@@ -81,8 +82,8 @@ jobs:
           with open(summary_path, "a", encoding="utf-8") as fh:
               fh.write(report)
 
-          assert pct >= 80.0, f"ParityCore line coverage {pct:.2f}% dropped below 80.0% gate"
-          print(f"✓ Code coverage gate passed ({pct:.2f}% >= 80.0%)")
+          assert pct >= 90.0, f"ParityCore line coverage {pct:.2f}% dropped below 90.0% gate"
+          print(f"✓ Code coverage gate passed ({pct:.2f}% >= 90.0%)")
           PY
 
   xcode-tests-and-project-sync:
@@ -134,6 +135,30 @@ jobs:
             echo "## Parity CLI Batch E2E Report"
             cat /tmp/parity-cli-e2e-full/batch-summary.md
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dogfood composite GitHub Action (action.yml) on identical & demo pairs
+        id: action-dogfood
+        uses: ./
+        with:
+          mode: diff
+          reference: /tmp/parity-cli-e2e-full/demo/full-reference.png
+          build: /tmp/parity-cli-e2e-full/demo/full-reference.png
+          threshold: "0"
+          exact: "true"
+          fail-under: "100"
+          tokens: tailwind
+          format: sarif
+          out: /tmp/parity-action-dogfood
+          write-summary: "false"
+          parity-bin: .build/release/parity
+
+      - name: Assert composite GitHub Action outputs
+        run: |
+          test "${{ steps.action-dogfood.outputs.passed }}" = "true"
+          test "${{ steps.action-dogfood.outputs.exit-code }}" = "0"
+          test -f "${{ steps.action-dogfood.outputs.sarif-path }}"
+          test -f "${{ steps.action-dogfood.outputs.report-dir }}/report.html"
+          echo "✓ Composite GitHub Action (action.yml) verified end-to-end"
 
       - name: Upload CLI E2E reports (HTML, JUnit XML, SARIF)
         uses: actions/upload-artifact@v7

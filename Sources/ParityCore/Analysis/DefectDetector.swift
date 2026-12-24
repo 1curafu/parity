@@ -357,11 +357,15 @@ public enum DefectDetector {
             if metrics.hasSignificantContrastChange,
                let cA = metrics.contrastRatioA,
                let cB = metrics.contrastRatioB {
-                note += String(
-                    format: " WCAG contrast %.1f:1 (%@) → %.1f:1 (%@).",
+                var contrastNote = String(
+                    format: " WCAG contrast %.1f:1 (%@) → %.1f:1 (%@)",
                     cA, ColorMath.wcagRating(for: cA),
                     cB, ColorMath.wcagRating(for: cB)
                 )
+                if let lcA = metrics.apcaContrastA, let lcB = metrics.apcaContrastB {
+                    contrastNote += String(format: " · APCA Lc %+.0f → %+.0f", lcA, lcB)
+                }
+                note += contrastNote + "."
             }
 
             results.append(AnnotationItem(

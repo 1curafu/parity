@@ -195,11 +195,19 @@ public enum AIPromptExporter {
                         lines.append("- **Detected Copy / Text Diff (OCR):** \(escapeMD(flattenInline(ocr)))")
                     }
                     if let cA = m.contrastRatioA, let cB = m.contrastRatioB {
-                        lines.append(String(
-                            format: "- **WCAG Contrast:** %.2f:1 (%@) → %.2f:1 (%@)",
+                        var contrastLine = String(
+                            format: "- **Contrast:** WCAG %.2f:1 (%@) → %.2f:1 (%@)",
                             cA, ColorMath.wcagRating(for: cA),
                             cB, ColorMath.wcagRating(for: cB)
-                        ))
+                        )
+                        if let lcA = m.apcaContrastA, let lcB = m.apcaContrastB {
+                            contrastLine += String(
+                                format: " · APCA Lc %+.0f (%@) → %+.0f (%@)",
+                                lcA, ColorMath.apcaRating(for: lcA),
+                                lcB, ColorMath.apcaRating(for: lcB)
+                            )
+                        }
+                        lines.append(contrastLine)
                     }
                 }
                 let trimmedNote = flattenInline(item.note)
@@ -329,11 +337,15 @@ public enum AIPromptExporter {
             }()
             let wcagBadge: String = {
                 guard let m = item.metrics, m.hasSignificantContrastChange, let cA = m.contrastRatioA, let cB = m.contrastRatioB else { return "" }
-                return String(format: "<span class=\"chip\">WCAG %.1f:1 → %.1f:1</span>", cA, cB)
+                let apcaPart: String = {
+                    guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
+                    return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
+                }()
+                return String(format: "<span class=\"chip\">WCAG %.1f→%.1f%@</span>", cA, cB, apcaPart)
             }()
             let matchBadge = item.metrics.map { String(format: "<span class=\"chip\">%.0f%% · ΔE %.1f</span>", $0.matchPercentage, $0.meanDeltaE) } ?? ""
             defectCards += """
-            <div class="card" onclick="highlightBox(\(item.rect.x),\(item.rect.y),\(item.rect.width),\(item.rect.height))">
+            <div class="card" data-idx="\(item.index)" onclick="highlightBox(this,\(item.rect.x),\(item.rect.y),\(item.rect.width),\(item.rect.height))">
               <div class="card-head">
                 <span class="idx" style="background:\(badgeColor)">\(item.index)</span>
                 <span class="title">\(escapeHTML(item.title))</span>
@@ -360,51 +372,57 @@ public enum AIPromptExporter {
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <title>Parity Diff Report · \(escapeHTML(context.sourceA.displayName)) vs \(escapeHTML(context.sourceB.displayName))</title>
         <style>
-          :root { --bg:#0d0e10; --chrome:#121315; --card:#1a1c20; --border:rgba(255,255,255,.10); --txt:#f3f4f6; --mut:#90949e; --a:#60a5fa; --b:#f59e0b; }
+          :root { --bg:#0d0e10; --chrome:#121315; --panel:#151618; --card:#1a1c20; --border:rgba(255,255,255,.10); --txt:#f3f4f6; --mut:#90949e; --a:#60a5fa; --b:#f59e0b; --chip:rgba(255,255,255,.07); --pill-bg:rgba(20,21,24,.92); --cta-bg:#f3f4f6; --cta-fg:#0d0e10; --tab-act:rgba(255,255,255,.12); --curtain:rgba(255,255,255,.92); }
+          [data-theme="light"] { --bg:#f2f3f6; --chrome:#ffffff; --panel:#f8f9fb; --card:#ffffff; --border:rgba(15,23,42,.11); --txt:#111318; --mut:#5b6170; --a:#2563eb; --b:#d97706; --chip:rgba(15,23,42,.06); --pill-bg:rgba(255,255,255,.94); --cta-bg:#111318; --cta-fg:#ffffff; --tab-act:rgba(15,23,42,.09); --curtain:rgba(15,23,42,.88); }
           * { box-sizing:border-box; margin:0; padding:0; }
           body { font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif; background:var(--bg); color:var(--txt); height:100vh; display:flex; flex-direction:column; overflow:hidden; }
-          header { height:48px; padding:0 16px; background:var(--chrome); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:12px; }
+          header { height:48px; padding:0 16px; background:var(--chrome); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; }
           .brand { font-weight:600; display:flex; align-items:center; gap:8px; }
           .bars { display:inline-flex; gap:2px; padding:4px 5px; background:var(--card); border:1px solid var(--border); border-radius:6px; }
           .bars span { width:4px; height:12px; border-radius:1.5px; }
-          .tabs { display:flex; gap:2px; padding:2px; background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:8px; margin:0 auto; }
+          .tabs { display:flex; gap:2px; padding:2px; background:var(--chip); border:1px solid var(--border); border-radius:8px; margin:0 auto; }
           .tabs button { background:transparent; color:var(--mut); border:0; padding:5px 12px; border-radius:6px; cursor:pointer; font:inherit; font-size:12px; }
-          .tabs button.active { background:rgba(255,255,255,.12); color:var(--txt); font-weight:500; }
-          .cta { background:#f3f4f6; color:#0d0e10; border:0; border-radius:6px; padding:6px 12px; font-weight:600; font-size:12px; cursor:pointer; }
+          .tabs button.active { background:var(--tab-act); color:var(--txt); font-weight:500; }
+          .icon-btn { background:var(--card); color:var(--txt); border:1px solid var(--border); border-radius:6px; padding:5px 9px; font:500 11.5px ui-monospace,monospace; cursor:pointer; }
+          .cta { background:var(--cta-bg); color:var(--cta-fg); border:0; border-radius:6px; padding:6px 12px; font-weight:600; font-size:12px; cursor:pointer; }
           .main { flex:1; display:flex; min-height:0; }
           .stage { flex:1; position:relative; display:flex; align-items:center; justify-content:center; padding:20px; overflow:hidden; }
-          .frame { position:relative; max-width:100%; max-height:100%; line-height:0; border:1px solid var(--border); border-radius:8px; overflow:hidden; user-select:none; }
-          .frame img { display:block; max-width:100%; max-height:calc(100vh - 120px); object-fit:contain; }
+          .frame { position:relative; max-width:100%; max-height:100%; line-height:0; border:1px solid var(--border); border-radius:8px; overflow:hidden; user-select:none; cursor:ew-resize; touch-action:none; }
+          .frame.no-drag { cursor:default; }
+          .frame img { display:block; max-width:100%; max-height:calc(100vh - 120px); object-fit:contain; pointer-events:none; }
           #imgA, #imgDiff { position:absolute; inset:0; width:100%; height:100%; }
           #imgDiff { display:none; }
-          #curtain { position:absolute; top:0; bottom:0; left:50%; width:1.5px; background:rgba(255,255,255,.9); pointer-events:none; }
-          #box { position:absolute; border:2px solid #f87171; border-radius:4px; display:none; pointer-events:none; }
-          .slider-bar { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); background:rgba(20,21,24,.92); border:1px solid var(--border); border-radius:99px; padding:6px 14px; display:flex; align-items:center; gap:10px; font-size:11px; color:var(--mut); }
-          aside { width:330px; background:#151618; border-left:1px solid var(--border); display:flex; flex-direction:column; overflow:auto; padding:14px; gap:10px; }
+          #curtain { position:absolute; top:0; bottom:0; left:50%; width:1.5px; background:var(--curtain); pointer-events:none; box-shadow:0 0 0 1px rgba(0,0,0,.22); }
+          #curtain::after { content:"A ⇄ B"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:var(--pill-bg); color:var(--txt); border:1px solid var(--border); border-radius:99px; padding:3px 8px; font:600 9.5px ui-monospace,monospace; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.25); }
+          #box { position:absolute; border:2px solid #f87171; border-radius:4px; display:none; pointer-events:none; box-shadow:0 0 0 2000px rgba(0,0,0,.18); }
+          .slider-bar { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); background:var(--pill-bg); border:1px solid var(--border); border-radius:99px; padding:6px 14px; display:flex; align-items:center; gap:10px; font-size:11px; color:var(--mut); }
+          aside { width:340px; background:var(--panel); border-left:1px solid var(--border); display:flex; flex-direction:column; overflow:auto; padding:14px; gap:10px; }
           .stat { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; justify-content:space-between; align-items:baseline; }
           .stat .pct { font:600 22px ui-monospace,SFMono-Regular,monospace; color:var(--b); }
           .stat .sub { font:11px ui-monospace,SFMono-Regular,monospace; color:var(--mut); text-align:right; }
           .card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:10px; cursor:pointer; transition:border-color .12s; }
-          .card:hover { border-color:rgba(96,165,250,.55); }
+          .card:hover, .card.selected { border-color:var(--a); }
           .card-head { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
           .idx { color:#fff; font:700 10px ui-monospace,monospace; width:18px; height:18px; border-radius:4px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
           .title { font-weight:600; font-size:12px; }
           .meta { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin-bottom:5px; }
-          .chip { font:500 10px ui-monospace,monospace; background:rgba(255,255,255,.07); padding:2px 6px; border-radius:4px; color:var(--mut); }
+          .chip { font:500 10px ui-monospace,monospace; background:var(--chip); padding:2px 6px; border-radius:4px; color:var(--mut); }
           .chip.warn { background:rgba(245,158,11,.15); color:var(--b); }
-          .coords { font:10px ui-monospace,monospace; color:#6b7280; margin-left:auto; }
+          .coords { font:10px ui-monospace,monospace; color:var(--mut); opacity:.8; margin-left:auto; }
           .note { font-size:11.5px; color:var(--mut); }
           .empty { color:var(--mut); padding:12px 0; }
+          .hint { font:10.5px ui-monospace,monospace; color:var(--mut); text-align:center; padding-top:4px; }
         </style>
         </head>
         <body>
         <header>
           <div class="brand"><span class="bars"><span style="background:var(--a)"></span><span style="background:var(--b)"></span></span>Parity Report</div>
           <div class="tabs">
-            <button class="active" onclick="setMode('split',this)">Split</button>
-            <button onclick="setMode('onion',this)">Onion</button>
-            <button onclick="setMode('diff',this)">Heatmap</button>
+            <button id="tab-split" class="active" onclick="setMode('split')">Split (1)</button>
+            <button id="tab-onion" onclick="setMode('onion')">Onion (2)</button>
+            <button id="tab-diff" onclick="setMode('diff')">Heatmap (3)</button>
           </div>
+          <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light / Dark theme (T)">Light</button>
           <button class="cta" onclick="copyPrompt(this)">Copy AI Diff Prompt</button>
         </header>
         <div class="main">
@@ -419,6 +437,7 @@ public enum AIPromptExporter {
             <div class="slider-bar">
               <span id="sliderLabel">Split A ⇄ B</span>
               <input id="slider" type="range" min="0" max="100" value="50" oninput="updateSlider(this.value)" />
+              <span id="sliderVal" style="font-family:ui-monospace,monospace;min-width:30px;text-align:right">50%</span>
             </div>
           </div>
           <aside>
@@ -427,33 +446,72 @@ public enum AIPromptExporter {
               <div class="sub">Mean ΔE \(meanDE)<br/>SSIM \(ssimText)</div>
             </div>
             \(defectCards)
+            <div class="hint">Drag image to scrub · Keys 1 / 2 / 3 · T theme · Esc clear box</div>
           </aside>
         </div>
         <textarea id="promptData" style="display:none">\(escapedPrompt)</textarea>
         <script>
-        let mode = 'split';
-        function setMode(m, btn) {
+        let mode = 'split', activeCard = null, dragging = false;
+        const frame = document.getElementById('frame');
+        const slider = document.getElementById('slider');
+        function setMode(m) {
           mode = m;
           document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
-          btn.classList.add('active');
-          const a = document.getElementById('imgA'), d = document.getElementById('imgDiff'), c = document.getElementById('curtain'), s = document.getElementById('slider'), lbl = document.getElementById('sliderLabel');
-          if (m === 'split') { d.style.display='none'; a.style.opacity='1'; c.style.display='block'; s.parentElement.style.display='flex'; lbl.textContent='Split A ⇄ B'; updateSlider(s.value); }
-          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; s.parentElement.style.display='flex'; lbl.textContent='Onion Opacity'; updateSlider(s.value); }
-          else { d.style.display='block'; c.style.display='none'; s.parentElement.style.display='none'; }
+          document.getElementById('tab-' + m).classList.add('active');
+          const a = document.getElementById('imgA'), d = document.getElementById('imgDiff'), c = document.getElementById('curtain'), lbl = document.getElementById('sliderLabel');
+          frame.classList.toggle('no-drag', m !== 'split');
+          if (m === 'split') { d.style.display='none'; a.style.opacity='1'; c.style.display='block'; slider.parentElement.style.display='flex'; lbl.textContent='Split A ⇄ B'; updateSlider(slider.value); }
+          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; slider.parentElement.style.display='flex'; lbl.textContent='Onion Opacity'; updateSlider(slider.value); }
+          else { d.style.display='block'; c.style.display='none'; slider.parentElement.style.display='none'; }
         }
         function updateSlider(v) {
+          const val = Math.max(0, Math.min(100, Number(v)));
+          slider.value = val;
+          document.getElementById('sliderVal').textContent = Math.round(val) + '%';
           const a = document.getElementById('imgA'), c = document.getElementById('curtain');
-          if (mode === 'split') { a.style.clipPath = 'inset(0 ' + (100 - v) + '% 0 0)'; c.style.left = v + '%'; }
-          else if (mode === 'onion') { a.style.opacity = (1 - v / 100).toFixed(2); }
+          if (mode === 'split') { a.style.clipPath = 'inset(0 ' + (100 - val) + '% 0 0)'; c.style.left = val + '%'; }
+          else if (mode === 'onion') { a.style.opacity = (1 - val / 100).toFixed(2); }
         }
-        function highlightBox(x, y, w, h) {
+        function scrubPointer(e) {
+          if (mode !== 'split') return;
+          const r = frame.getBoundingClientRect();
+          if (r.width <= 0) return;
+          let pct = ((e.clientX - r.left) / r.width) * 100;
+          if (Math.abs(pct - 50) < 1.2) pct = 50;
+          updateSlider(pct);
+        }
+        frame.addEventListener('pointerdown', e => { if (mode !== 'split') return; dragging = true; frame.setPointerCapture(e.pointerId); scrubPointer(e); });
+        frame.addEventListener('pointermove', e => { if (dragging) scrubPointer(e); });
+        frame.addEventListener('pointerup', () => { dragging = false; });
+        frame.addEventListener('pointercancel', () => { dragging = false; });
+        function highlightBox(card, x, y, w, h) {
           const b = document.getElementById('box');
+          if (activeCard === card) { clearBox(); return; }
+          if (activeCard) activeCard.classList.remove('selected');
+          activeCard = card; card.classList.add('selected');
           b.style.display = 'block'; b.style.left=(x*100)+'%'; b.style.top=(y*100)+'%'; b.style.width=(w*100)+'%'; b.style.height=(h*100)+'%';
+        }
+        function clearBox() {
+          if (activeCard) { activeCard.classList.remove('selected'); activeCard = null; }
+          document.getElementById('box').style.display = 'none';
+        }
+        function toggleTheme() {
+          const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+          document.documentElement.setAttribute('data-theme', isLight ? 'dark' : 'light');
+          document.getElementById('themeBtn').textContent = isLight ? 'Light' : 'Dark';
         }
         function copyPrompt(btn) {
           navigator.clipboard.writeText(document.getElementById('promptData').value);
           btn.textContent = 'Copied ✓'; setTimeout(() => btn.textContent = 'Copy AI Diff Prompt', 1600);
         }
+        window.addEventListener('keydown', e => {
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          if (e.key === '1') setMode('split');
+          else if (e.key === '2') setMode('onion');
+          else if (e.key === '3') setMode('diff');
+          else if (e.key.toLowerCase() === 't') toggleTheme();
+          else if (e.key === 'Escape') clearBox();
+        });
         updateSlider(50);
         </script>
         </body>

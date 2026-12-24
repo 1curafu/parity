@@ -51,13 +51,17 @@ public struct LabColor: Equatable, Sendable {
     }
 }
 
-/// Exact perceptual color utilities (CIE76 L*a*b* D65, CIEDE2000 & WCAG 2.1 contrast),
-/// using a precomputed sRGB->linear LUT so full-frame CPU analysis stays fast
+/// Exact perceptual color utilities (CIE76 L*a*b* D65, CIEDE2000, WCAG 2.1 & APCA W3 contrast),
+/// using precomputed LUTs so full-frame CPU analysis stays fast
 /// and matches Parity's Metal GPU shader formula identically.
 public enum ColorMath {
     private static let srgbLinearLUT: [Double] = (0...255).map { i in
         let c = Double(i) / 255.0
         return c <= 0.04045 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    private static let apcaPow24LUT: [Double] = (0...255).map { i in
+        pow(Double(i) / 255.0, 2.4)
     }
 
     @inline(__always)
@@ -220,6 +224,40 @@ public enum ColorMath {
         if ratio >= 4.5 { return "AA" }
         if ratio >= 3.0 { return "AA Large" }
         return "FAIL"
+    }
+
+    /// Official APCA W3 (0.0.98G-4g) polarity-aware perceptual lightness contrast (`Lc` in `-108...+106`).
+    /// Positive `Lc` = dark text on light background; negative `Lc` = light text on dark background.
+    public static func apcaContrast(text: RGBAColor, background: RGBAColor) -> Double {
+        let fg = compositeOver(text, background: background)
+        let yTxtRaw = 0.2126729 * apcaPow24LUT[Int(fg.r)]
+            + 0.7151522 * apcaPow24LUT[Int(fg.g)]
+            + 0.0721750 * apcaPow24LUT[Int(fg.b)]
+        let yBgRaw = 0.2126729 * apcaPow24LUT[Int(background.r)]
+            + 0.7151522 * apcaPow24LUT[Int(background.g)]
+            + 0.0721750 * apcaPow24LUT[Int(background.b)]
+
+        let yTxt = yTxtRaw > 0.022 ? yTxtRaw : (yTxtRaw + pow(0.022 - yTxtRaw, 1.414))
+        let yBg = yBgRaw > 0.022 ? yBgRaw : (yBgRaw + pow(0.022 - yBgRaw, 1.414))
+
+        if abs(yBg - yTxt) < 0.0005 { return 0.0 }
+
+        if yBg > yTxt {
+            let sapc = (pow(yBg, 0.56) - pow(yTxt, 0.57)) * 1.14
+            return sapc < 0.1 ? 0.0 : (sapc - 0.027) * 100.0
+        } else {
+            let sapc = (pow(yBg, 0.65) - pow(yTxt, 0.62)) * 1.14
+            return sapc > -0.1 ? 0.0 : (sapc + 0.027) * 100.0
+        }
+    }
+
+    /// APCA readability tier based on `|Lc|`: Body (`>=75`), UI (`>=60`), Large (`>=45`), Low (`<45`).
+    public static func apcaRating(for lc: Double) -> String {
+        let mag = abs(lc)
+        if mag >= 75.0 { return "Body" }
+        if mag >= 60.0 { return "UI" }
+        if mag >= 45.0 { return "Large" }
+        return "Low"
     }
 
     /// Composites a straight RGBA foreground over an opaque RGB background.

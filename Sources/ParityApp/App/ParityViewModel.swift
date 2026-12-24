@@ -1678,10 +1678,13 @@ final class ParityViewModel {
         dismissLaunchScreenImmediately()
         let host = (url.host ?? "").lowercased()
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let query = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
-            guard let v = item.value, !v.isEmpty else { return nil }
-            return (item.name.lowercased(), v)
-        })
+        let query = Dictionary(
+            (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
+                guard let v = item.value, !v.isEmpty else { return nil }
+                return (item.name.lowercased(), v)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
 
         if let tokensParam = query["tokens"] {
             if tokensParam.lowercased() == "tailwind" {

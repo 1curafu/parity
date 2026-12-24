@@ -123,9 +123,12 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
     public var postWarpColorDeltaE: Double?
     /// Optional Vision OCR copy diff summary (e.g., `"Deploy Now" → "Deploy…"`).
     public var ocrDiffSummary: String?
-    /// Optional WCAG contrast comparison inside this region.
+    /// Optional WCAG 2.1 contrast comparison inside this region.
     public var contrastRatioA: Double?
     public var contrastRatioB: Double?
+    /// Optional APCA W3 (0.0.98G-4g) signed perceptual lightness contrast `Lc` (`-108...+106`).
+    public var apcaContrastA: Double?
+    public var apcaContrastB: Double?
     /// Optional design-system token names resolved from a loaded DesignTokenMap.
     public var tokenNameA: String?
     public var tokenNameB: String?
@@ -147,11 +150,17 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
     }
 
     public var hasSignificantContrastChange: Bool {
-        guard let cA = contrastRatioA, let cB = contrastRatioB else { return false }
-        let ratingChanged = ColorMath.wcagRating(for: cA) != ColorMath.wcagRating(for: cB)
-        if ratingChanged { return true }
-        // Only flag intra-grade drift when contrast dropped meaningfully or sits below AA (4.5:1).
-        return (cA - cB >= 1.5) || (min(cA, cB) < 4.5 && abs(cA - cB) >= 0.5)
+        if let cA = contrastRatioA, let cB = contrastRatioB {
+            if ColorMath.wcagRating(for: cA) != ColorMath.wcagRating(for: cB) { return true }
+            if (cA - cB >= 1.5) || (min(cA, cB) < 4.5 && abs(cA - cB) >= 0.5) { return true }
+        }
+        if let lcA = apcaContrastA, let lcB = apcaContrastB {
+            let absA = abs(lcA)
+            let absB = abs(lcB)
+            if ColorMath.apcaRating(for: lcA) != ColorMath.apcaRating(for: lcB) { return true }
+            if absA - absB >= 12.0 || (min(absA, absB) < 60.0 && abs(absA - absB) >= 6.0) { return true }
+        }
+        return false
     }
 
     public var effectiveColorDriftDeltaE: Double {
@@ -198,6 +207,8 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
         ocrDiffSummary: String? = nil,
         contrastRatioA: Double? = nil,
         contrastRatioB: Double? = nil,
+        apcaContrastA: Double? = nil,
+        apcaContrastB: Double? = nil,
         tokenNameA: String? = nil,
         tokenNameB: String? = nil,
         cornerRadiusA: Int? = nil,
@@ -218,6 +229,8 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
         self.ocrDiffSummary = ocrDiffSummary
         self.contrastRatioA = contrastRatioA
         self.contrastRatioB = contrastRatioB
+        self.apcaContrastA = apcaContrastA
+        self.apcaContrastB = apcaContrastB
         self.tokenNameA = tokenNameA
         self.tokenNameB = tokenNameB
         self.cornerRadiusA = cornerRadiusA

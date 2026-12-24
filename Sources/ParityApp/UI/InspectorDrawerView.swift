@@ -665,13 +665,18 @@ struct InspectorDrawerView: View {
                             if showWCAG, let cA = m.contrastRatioA, let cB = m.contrastRatioB {
                                 let regressed = cB < cA
                                 let wcagTint = (cB < 4.5 && regressed) ? ParityTheme.statusBad : ParityTheme.statusWarn
+                                let apcaSuffix: String = {
+                                    guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
+                                    return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
+                                }()
                                 Text(String(
-                                    format: "WCAG %.1f:1 %@ → %.1f:1 %@",
-                                    cA, ColorMath.wcagRating(for: cA),
-                                    cB, ColorMath.wcagRating(for: cB)
+                                    format: "WCAG %.1f→%.1f %@%@",
+                                    cA, cB, ColorMath.wcagRating(for: cB), apcaSuffix
                                 ))
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(wcagTint)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .padding(.horizontal, 5.5)
                                 .padding(.vertical, 2)
                                 .background(wcagTint.opacity(colorScheme == .light ? 0.10 : 0.14))

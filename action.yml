@@ -1,0 +1,231 @@
+name: "Parity Visual Diff"
+description: "Headless CIE Lab / CIEDE2000 visual regression diffs, design token mapping, WCAG/APCA contrast checks & interactive HTML/SARIF/JUnit reports on macOS."
+author: "Parity Contributors"
+
+branding:
+  icon: "eye"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "CLI subcommand to run: batch | diff | demo"
+    required: false
+    default: "batch"
+  reference:
+    description: "Baseline reference image file (diff) or directory (batch)"
+    required: false
+    default: ""
+  build:
+    description: "Current build image file (diff) or directory (batch)"
+    required: false
+    default: ""
+  threshold:
+    description: "CIE Lab ΔE threshold (0 = exact pixel match)"
+    required: false
+    default: "2.5"
+  ciede2000:
+    description: "Use CIEDE2000 perceptual color difference metric (true/false)"
+    required: false
+    default: "false"
+  exact:
+    description: "Disable subsampling stride for 1:1 full-resolution scan (true/false)"
+    required: false
+    default: "false"
+  ignore-aa:
+    description: "Suppress 1px antialiasing and font-hinting fringes (true/false)"
+    required: false
+    default: "false"
+  ignore:
+    description: "Semicolon- or newline-separated ignore rectangles (x,y,w,h in 0..1 or px)"
+    required: false
+    default: ""
+  tokens:
+    description: "Design token map: 'tailwind' or path to W3C DTCG / Tailwind / flat JSON"
+    required: false
+    default: ""
+  auto-align:
+    description: "Automatically estimate and compensate 2D pixel shift (true/false)"
+    required: false
+    default: "false"
+  auto-detect:
+    description: "Automatically detect and rank visual defect clusters (true/false)"
+    required: false
+    default: "true"
+  max-defects:
+    description: "Maximum number of auto-detected defect clusters per screen"
+    required: false
+    default: "8"
+  fail-under:
+    description: "Fail with exit code 2 when match percentage drops below this value (0..100)"
+    required: false
+    default: ""
+  format:
+    description: "Stdout format: markdown | text | json | sarif | junit"
+    required: false
+    default: "markdown"
+  out:
+    description: "Directory where interactive report.html, DIFF_REPORT.md, JSON, JUnit & crops are written"
+    required: false
+    default: "parity-report"
+  write-summary:
+    description: "Append Markdown diff report to GITHUB_STEP_SUMMARY (true/false)"
+    required: false
+    default: "true"
+  parity-bin:
+    description: "Optional path to a prebuilt parity CLI binary (skips SwiftPM compilation)"
+    required: false
+    default: ""
+
+outputs:
+  passed:
+    description: "'true' if parity exited with code 0, otherwise 'false'"
+    value: ${{ steps.run-parity.outputs.passed }}
+  exit-code:
+    description: "Raw exit code returned by parity CLI (0=pass, 1=usage/io error, 2=gate failed)"
+    value: ${{ steps.run-parity.outputs.exit-code }}
+  report-dir:
+    description: "Directory containing the generated HTML/JSON/JUnit report bundle"
+    value: ${{ steps.run-parity.outputs.report-dir }}
+  junit-path:
+    description: "Path to generated JUnit XML report if present"
+    value: ${{ steps.run-parity.outputs.junit-path }}
+  sarif-path:
+    description: "Path to generated SARIF 2.1.0 report if format is sarif"
+    value: ${{ steps.run-parity.outputs.sarif-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Verify macOS runner
+      shell: bash
+      run: |
+        if [ "$(uname -s)" != "Darwin" ]; then
+          echo "::error::Parity requires a macOS runner (e.g. runs-on: macos-15) for Apple ColorSync/CoreGraphics & Metal."
+          exit 1
+        fi
+
+    - name: Resolve or build parity CLI binary
+      id: build-parity
+      shell: bash
+      env:
+        PARITY_BIN_INPUT: ${{ inputs.parity-bin }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -n "$PARITY_BIN_INPUT" ]; then
+          if [ ! -x "$PARITY_BIN_INPUT" ]; then
+            echo "::error::Specified parity-bin is not executable: $PARITY_BIN_INPUT"
+            exit 1
+          fi
+          echo "bin=$PARITY_BIN_INPUT" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ ! -x "$ACTION_PATH/.build/release/parity" ]; then
+          swift build --package-path "$ACTION_PATH" -c release --product parity
+        fi
+        echo "bin=$ACTION_PATH/.build/release/parity" >> "$GITHUB_OUTPUT"
+
+    - name: Run Parity Visual Diff
+      id: run-parity
+      shell: bash
+      env:
+        PARITY_BIN: ${{ steps.build-parity.outputs.bin }}
+        IN_MODE: ${{ inputs.mode }}
+        IN_REFERENCE: ${{ inputs.reference }}
+        IN_BUILD: ${{ inputs.build }}
+        IN_THRESHOLD: ${{ inputs.threshold }}
+        IN_CIEDE2000: ${{ inputs.ciede2000 }}
+        IN_EXACT: ${{ inputs.exact }}
+        IN_IGNORE_AA: ${{ inputs.ignore-aa }}
+        IN_IGNORE: ${{ inputs.ignore }}
+        IN_TOKENS: ${{ inputs.tokens }}
+        IN_AUTO_ALIGN: ${{ inputs.auto-align }}
+        IN_AUTO_DETECT: ${{ inputs.auto-detect }}
+        IN_MAX_DEFECTS: ${{ inputs.max-defects }}
+        IN_FAIL_UNDER: ${{ inputs.fail-under }}
+        IN_FORMAT: ${{ inputs.format }}
+        IN_OUT: ${{ inputs.out }}
+        IN_WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: |
+        set -euo pipefail
+        ARGS=("$IN_MODE")
+        case "$IN_MODE" in
+          diff|batch)
+            if [ -z "$IN_REFERENCE" ] || [ -z "$IN_BUILD" ]; then
+              echo "::error::Inputs 'reference' and 'build' are required when mode is '$IN_MODE'."
+              exit 1
+            fi
+            ARGS+=("$IN_REFERENCE" "$IN_BUILD")
+            ;;
+          demo)
+            ;;
+          *)
+            echo "::error::Invalid mode '$IN_MODE'. Expected: batch | diff | demo"
+            exit 1
+            ;;
+        esac
+
+        ARGS+=(--threshold "$IN_THRESHOLD" --max-defects "$IN_MAX_DEFECTS" --format "$IN_FORMAT")
+        if [ "$IN_CIEDE2000" = "true" ]; then ARGS+=(--ciede2000); fi
+        if [ "$IN_EXACT" = "true" ]; then ARGS+=(--exact); fi
+        if [ "$IN_IGNORE_AA" = "true" ]; then ARGS+=(--ignore-aa); fi
+        if [ "$IN_AUTO_ALIGN" = "true" ]; then ARGS+=(--auto-align); fi
+        if [ "$IN_AUTO_DETECT" = "true" ]; then ARGS+=(--auto-detect); fi
+        if [ -n "$IN_TOKENS" ]; then ARGS+=(--tokens "$IN_TOKENS"); fi
+        if [ -n "$IN_FAIL_UNDER" ]; then ARGS+=(--fail-under "$IN_FAIL_UNDER"); fi
+        if [ -n "$IN_OUT" ]; then ARGS+=(--out "$IN_OUT"); fi
+
+        if [ -n "$IN_IGNORE" ]; then
+          while IFS= read -r rect; do
+            rect="$(printf '%s' "$rect" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$rect" ]; then ARGS+=(--ignore "$rect"); fi
+          done < <(printf '%s\n' "$IN_IGNORE" | tr ';' '\n')
+        fi
+
+        OUT_FILE="$(mktemp)"
+        set +e
+        "$PARITY_BIN" "${ARGS[@]}" > "$OUT_FILE"
+        RC=$?
+        set -e
+
+        cat "$OUT_FILE"
+
+        if [ "$IN_FORMAT" = "sarif" ] && [ -n "$IN_OUT" ]; then
+          mkdir -p "$IN_OUT"
+          cp "$OUT_FILE" "$IN_OUT/parity.sarif"
+          echo "sarif-path=$IN_OUT/parity.sarif" >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif-path=" >> "$GITHUB_OUTPUT"
+        fi
+
+        if [ -n "$IN_OUT" ] && [ -f "$IN_OUT/junit.xml" ]; then
+          echo "junit-path=$IN_OUT/junit.xml" >> "$GITHUB_OUTPUT"
+        else
+          echo "junit-path=" >> "$GITHUB_OUTPUT"
+        fi
+
+        echo "report-dir=$IN_OUT" >> "$GITHUB_OUTPUT"
+        echo "exit-code=$RC" >> "$GITHUB_OUTPUT"
+        if [ "$RC" -eq 0 ]; then
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+        fi
+
+        if [ "$IN_WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            if [ "$IN_FORMAT" = "markdown" ]; then
+              cat "$OUT_FILE"
+            elif [ -n "$IN_OUT" ] && [ -f "$IN_OUT/DIFF_REPORT.md" ]; then
+              cat "$IN_OUT/DIFF_REPORT.md"
+            else
+              echo "## Parity Visual Diff (\`$IN_MODE\` · exit \`$RC\`)"
+              echo '```text'
+              head -n 80 "$OUT_FILE"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        rm -f "$OUT_FILE"
+        exit "$RC"
