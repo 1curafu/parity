@@ -663,7 +663,7 @@ struct InspectorDrawerView: View {
 
                     Spacer(minLength: 4)
 
-                    if let m = val.metrics {
+                    if val.metrics != nil {
                         let pr = val.rect.pixelRect(in: contentSize)
                         Text("\(pr.x),\(pr.y) · \(pr.width)×\(pr.height)")
                             .font(.system(size: 9.5, design: .monospaced))
