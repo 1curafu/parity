@@ -88,6 +88,16 @@ struct AccuracyAuditTests {
         #expect(aligned == MotionAlignmentResult(motionStartA: 5, motionStartB: 8, computedOffsetB: 3))
     }
 
+    @Test("DemoPairGenerator scales spring lag cleanly to exact 6 frames (50ms) at 120Hz ProMotion")
+    func demoSpring120HzAutoAlignmentIsExact() {
+        let bundle = DemoPairGenerator.generate(width: 480, height: 340, frameCount: 72, fps: 120)
+        #expect(bundle.fps == 120.0)
+        #expect(bundle.referenceFrames.count == 72)
+        var timeline = MotionTimeline(framesA: bundle.referenceFrames, framesB: bundle.buildFrames, fps: bundle.fps)
+        let aligned = timeline.autoAlignMotionStart()
+        #expect(aligned == MotionAlignmentResult(motionStartA: 9, motionStartB: 15, computedOffsetB: 6))
+    }
+
     @Test("DemoPairGenerator settles smoothly into stillness with zero abrupt pop on resting frames")
     func demoSpringSettlesSmoothlyWithoutPop() {
         let bundle = DemoPairGenerator.generate(width: 480, height: 340, frameCount: 36, fps: 60)

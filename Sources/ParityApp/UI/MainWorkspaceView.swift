@@ -30,14 +30,12 @@ struct MainWorkspaceView: View {
                         viewportStage
 
                         if showsMotionBar {
-                            VStack(spacing: 0) {
-                                Rectangle()
-                                    .fill(ParityTheme.hairline)
-                                    .frame(height: 0.5)
-                                MotionScrubberBar(viewModel: viewModel)
-                            }
-                            .clipped()
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            MotionScrubberBar(viewModel: viewModel)
+                                .padding(.horizontal, 14)
+                                .padding(.bottom, 12)
+                                .padding(.top, 2)
+                                .zIndex(10)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                     }
                     .animation(ParityMotion.panel, value: showsMotionBar)
@@ -125,142 +123,37 @@ struct MainWorkspaceView: View {
         )
     }
 
-    // MARK: - Minimalist 44px Unified Header
+    // MARK: - Native 48pt Unified macOS Toolbar (Strictly 3 Calm Zones)
 
     private var topHeaderBar: some View {
         HStack(spacing: 8) {
             Spacer().frame(width: 68)
 
-            // Quiet inline A ⇄ B source selectors (gracefully flex down on 1080px windows)
-            HStack(spacing: 3) {
-                sourceBreadcrumb(viewModel.sourceA, dot: ParityTheme.refAccent)
+            // Zone 1: Single unified frosted A ⇄ B Source Pill
+            unifiedSourcePill
+                .layoutPriority(-1)
 
-                Button {
-                    viewModel.swapSources()
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(ParityTheme.textTertiary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, scaleAmount: 0.90))
-                .disabled(!viewModel.hasAnySource)
-                .opacity(viewModel.hasAnySource ? 1 : 0.35)
-                .accessibilityLabel("Swap Reference A and Build B")
-                .help("Swap A ↔ B (X)")
+            Spacer(minLength: 4)
 
-                sourceBreadcrumb(viewModel.sourceB, dot: ParityTheme.buildAccent)
-            }
-            .layoutPriority(-1)
-
-            Spacer(minLength: 6)
-
+            // Zone 2: Native macOS Segmented Mode Switcher (pure SF Pro, zero icon clutter)
             modeSegmentedControl
                 .fixedSize()
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
-            HStack(spacing: 4) {
+            // Zone 3: Calm right cluster (Match Pill · Export · Guide/Theme · Inspector)
+            HStack(spacing: 5) {
                 if viewModel.hasBothSources {
                     matchIndicator
                 }
-
-                HStack(spacing: 2) {
-                    toolbarIcon(
-                        "bolt.horizontal",
-                        active: viewModel.flickerEnabled,
-                        accessibility: "Toggle Flicker Comparison",
-                        help: "Flicker A ↔ B (F)"
-                    ) {
-                        viewModel.flickerEnabled.toggle()
-                    }
-                    .disabled(!viewModel.hasBothSources)
-                    .opacity(viewModel.hasBothSources ? 1 : 0.32)
-
-                    toolbarIcon(
-                        "magnifyingglass",
-                        active: viewModel.loupeEnabled,
-                        accessibility: "Toggle Pixel Loupe",
-                        help: "8× Pixel Loupe (Z)"
-                    ) {
-                        viewModel.loupeEnabled.toggle()
-                    }
-                    .disabled(!viewModel.hasAnySource)
-                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
-
-                    Rectangle()
-                        .fill(ParityTheme.hairline)
-                        .frame(width: 0.5, height: 14)
-                        .padding(.horizontal, 2)
-
-                    toolbarIcon(
-                        "ruler",
-                        active: viewModel.isMeasuring,
-                        activeTint: ParityTheme.refAccent,
-                        accessibility: "Toggle Pixel Caliper",
-                        help: "Pixel Caliper (M · Hold Shift to lock axis)"
-                    ) {
-                        viewModel.isMeasuring.toggle()
-                    }
-                    .disabled(!viewModel.hasAnySource)
-                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
-
-                    toolbarIcon(
-                        "viewfinder",
-                        active: viewModel.isAnnotating,
-                        activeTint: ParityTheme.statusBad,
-                        accessibility: "Annotate Defect Box",
-                        help: "Annotate Defect Box (A)"
-                    ) {
-                        viewModel.isAnnotating.toggle()
-                    }
-                    .disabled(!viewModel.hasAnySource)
-                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
-
-                    toolbarIcon(
-                        "rectangle.dashed",
-                        active: viewModel.isMasking,
-                        activeTint: ParityTheme.textPrimary,
-                        badgeCount: viewModel.ignoreRegions.count,
-                        accessibility: "Draw Ignore Mask",
-                        help: "Draw Ignore Mask Region (G)"
-                    ) {
-                        viewModel.isMasking.toggle()
-                    }
-                    .disabled(!viewModel.hasAnySource)
-                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
-
-                    Rectangle()
-                        .fill(ParityTheme.hairline)
-                        .frame(width: 0.5, height: 14)
-                        .padding(.horizontal, 2)
-
-                    toolbarIcon(
-                        viewModel.isRecordingLive ? "record.circle.fill" : "film",
-                        active: viewModel.showMotionBar || viewModel.isRecordingLive,
-                        activeTint: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.textPrimary,
-                        accessibility: "Toggle Motion Scrubber",
-                        help: "Motion Scrubber (R)"
-                    ) {
-                        viewModel.showMotionBar.toggle()
-                    }
-                    .disabled(!viewModel.hasAnySource)
-                    .opacity(viewModel.hasAnySource ? 1 : 0.32)
-                }
-
-                Rectangle()
-                    .fill(ParityTheme.hairline)
-                    .frame(width: 0.5, height: 16)
-                    .padding(.horizontal, 2)
 
                 exportSplitPill
 
                 toolbarIcon(
                     "questionmark.circle",
                     active: viewModel.showGuide,
-                    accessibility: "Open Parity Playbook",
-                    help: "Studio Guide & Shortcuts (⌘/)"
+                    accessibility: "Open Parity Guide",
+                    help: "Parity Guide & Shortcuts (⌘/)"
                 ) {
                     viewModel.showGuide.toggle()
                 }
@@ -278,19 +171,56 @@ struct MainWorkspaceView: View {
                     "sidebar.right",
                     active: viewModel.showInspector,
                     badgeCount: viewModel.annotations.count,
-                    accessibility: "Toggle Inspector Drawer",
+                    accessibility: "Toggle Inspector Sidebar",
                     help: "Toggle Inspector (⌥⌘I)"
                 ) {
                     viewModel.showInspector.toggle()
                 }
             }
+            .fixedSize()
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(ParityTheme.chromeBG)
+        .frame(height: 48)
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .headerView, blendingMode: .withinWindow)
+                ParityTheme.chromeBG
+            }
+        }
     }
 
-    private func sourceBreadcrumb(_ desc: SourceDescriptor, dot: Color) -> some View {
+    private var unifiedSourcePill: some View {
+        HStack(spacing: 2) {
+            sourceSegment(viewModel.sourceA, dot: ParityTheme.refAccent)
+
+            Button {
+                viewModel.swapSources()
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(ParityTheme.textTertiary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 11, scaleAmount: 0.90, isCapsule: true, allowOuterRecoil: false))
+            .disabled(!viewModel.hasAnySource)
+            .opacity(viewModel.hasAnySource ? 1 : 0.35)
+            .accessibilityLabel("Swap Reference A and Build B")
+            .help("Swap A ↔ B (X)")
+
+            sourceSegment(viewModel.sourceB, dot: ParityTheme.buildAccent)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(ParityTheme.subtleFill)
+        .clipShape(Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
+        )
+    }
+
+    private func sourceSegment(_ desc: SourceDescriptor, dot: Color) -> some View {
         let isLoaded = desc.kind != .empty
         let defaultTab = desc.slot == .reference ? 2 : 0
 
@@ -298,42 +228,28 @@ struct MainWorkspaceView: View {
             viewModel.openPicker(for: desc.slot, tab: defaultTab)
         } label: {
             HStack(spacing: 5.5) {
-                Text(desc.slot.badge)
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isLoaded ? dot : dot.opacity(0.6))
-                    .frame(width: 15, height: 15)
-                    .background(dot.opacity(isLoaded ? (colorScheme == .light ? 0.13 : 0.18) : 0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                Circle()
+                    .fill(isLoaded ? dot : dot.opacity(0.45))
+                    .frame(width: 6.5, height: 6.5)
 
                 Text(desc.displayName)
                     .font(.system(size: 11.5, weight: isLoaded ? .medium : .regular))
                     .foregroundStyle(isLoaded ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(minWidth: 38, maxWidth: 148, alignment: .leading)
+                    .frame(minWidth: 20, maxWidth: 148, alignment: .leading)
 
                 if desc.kind.isLiveStream {
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(ParityTheme.statusGood)
-                            .frame(width: 5, height: 5)
-                        Text("LIVE")
-                            .font(.system(size: 8, weight: .bold, design: .monospaced))
-                            .foregroundStyle(ParityTheme.statusGood)
-                    }
+                    Circle()
+                        .fill(ParityTheme.statusGood)
+                        .frame(width: 5, height: 5)
                 }
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 8)
-            .padding(.vertical, 4.5)
-            .background(isLoaded ? ParityTheme.elevatedBG.opacity(colorScheme == .light ? 0.9 : 0.65) : ParityTheme.subtleFill)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(isLoaded ? dot.opacity(colorScheme == .light ? 0.25 : 0.28) : ParityTheme.hairline, lineWidth: 0.6)
-            )
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4)
+            .contentShape(Capsule())
         }
-        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: dot, scaleAmount: 0.976))
+        .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 12, accent: dot, scaleAmount: 0.97, isCapsule: true, allowOuterRecoil: false))
         .contextMenu {
             Button("Choose \(desc.slot.label)…") {
                 viewModel.openPicker(for: desc.slot, tab: defaultTab)
@@ -354,15 +270,6 @@ struct MainWorkspaceView: View {
         .help(desc.pixelSize.isEmpty ? "Select \(desc.slot.label) · Right-click for options" : "\(desc.displayName) · \(desc.pixelSize.formatted) · Right-click for options")
     }
 
-    private func modeSymbol(for mode: ComparisonMode) -> String {
-        switch mode {
-        case .split: "rectangle.split.2x1"
-        case .onionSkin: "square.on.square"
-        case .diffHeatmap: "flame"
-        case .sideBySide: "square.split.2x1"
-        }
-    }
-
     private var modeSegmentedControl: some View {
         HStack(spacing: 2) {
             ForEach(ComparisonMode.allCases) { mode in
@@ -373,38 +280,33 @@ struct MainWorkspaceView: View {
                         viewModel.mode = mode
                     }
                 } label: {
-                    HStack(spacing: 4.5) {
-                        Image(systemName: modeSymbol(for: mode))
-                            .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textTertiary)
-                        Text(mode.title)
-                            .font(.system(size: 11.5, weight: selected ? .medium : .regular))
-                            .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                    }
-                    .padding(.horizontal, 8.5)
-                    .padding(.vertical, 5)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(ParityTheme.activePillBG)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(ParityTheme.hairline, lineWidth: colorScheme == .light ? 0.5 : 0.6)
-                                )
-                                .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .black.opacity(0.28), radius: 2.5, y: 1)
-                                .matchedGeometryEffect(id: "activeModePill", in: modePillNamespace)
+                    Text(mode.title)
+                        .font(.system(size: 12, weight: selected ? .medium : .regular))
+                        .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(ParityTheme.activePillBG)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
+                                    )
+                                    .shadow(color: colorScheme == .light ? .black.opacity(0.09) : .black.opacity(0.32), radius: 2.5, y: 1)
+                                    .matchedGeometryEffect(id: "activeModePill", in: modePillNamespace)
+                            }
                         }
-                    }
                 }
                 .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 6, active: selected))
                 .help("\(mode.title) (\(mode.shortcutDigit))")
             }
         }
-        .padding(2)
+        .padding(2.5)
         .background(ParityTheme.subtleFill)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                 .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
         )
         .animation(ParityMotion.tab, value: viewModel.mode)
@@ -561,7 +463,7 @@ struct MainWorkspaceView: View {
                                     .shadow(color: .black.opacity(colorScheme == .light ? 0.12 : 0.4), radius: 10, y: 4)
                             )
                             .overlay(Capsule().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
-                            .padding(.bottom, 48)
+                            .padding(.bottom, 62)
                             .transition(.opacity.combined(with: .offset(y: 8)))
                     }
                 }
@@ -607,33 +509,75 @@ struct MainWorkspaceView: View {
         .clipped()
     }
 
+    /// Signature Magnetic Optical Vernier Split Curtain:
+    /// Pairs a crisp A ↔ B glass pill handle with a live calibrated readout riding the top of the divider.
     private func splitHandleOverlay(in size: CGSize) -> some View {
         let isHorizontal = viewModel.transform.splitOrientation == .horizontal
+        let pct = Int((viewModel.transform.splitPosition * 100).rounded())
         let rawX = isHorizontal ? size.width * 0.5 : size.width * viewModel.transform.splitPosition
         let rawY = isHorizontal ? size.height * viewModel.transform.splitPosition : size.height * 0.5
         let x = min(max(rawX, 34), max(34, size.width - 34))
         let y = min(max(rawY, 18), max(18, size.height - 18))
+        let vernierX = min(max(rawX, 92), max(92, size.width - 92))
+        let topBannerVisible = viewModel.errorMessage != nil
+            || viewModel.isAnnotating
+            || viewModel.isMeasuring
+            || viewModel.isMasking
+            || !viewModel.hasBothSources
+        let showVernier = viewModel.hasBothSources && !isHorizontal && size.height > 260 && !topBannerVisible
 
-        return HStack(spacing: 5) {
-            Text("A")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(ParityTheme.refAccent)
-            Image(systemName: isHorizontal ? "chevron.up.chevron.down" : "chevron.left.chevron.right")
-                .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(ParityTheme.textSecondary)
-            Text("B")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(ParityTheme.buildAccent)
+        return ZStack {
+            if showVernier {
+                let offset = viewModel.transform.buildOffsetPixels
+                let offsetPart: String = (offset != .zero)
+                    ? String(format: " · %+.0f,%+.0fpx", offset.x, offset.y)
+                    : ""
+                let vernierText = String(format: "%d%%%@ · ΔE %.1f", pct, offsetPart, viewModel.globalSummary.meanDeltaE)
+                Text(vernierText)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(ParityTheme.textPrimary)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                    .background {
+                        ZStack {
+                            ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                            ParityTheme.hudGlassBG
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: .black.opacity(colorScheme == .light ? 0.10 : 0.48), radius: colorScheme == .light ? 5 : 10, y: colorScheme == .light ? 1.5 : 3)
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
+                    )
+                    .position(x: vernierX, y: 24)
+            }
+
+            HStack(spacing: 5) {
+                Text("A")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(ParityTheme.refAccent)
+                Image(systemName: isHorizontal ? "chevron.up.chevron.down" : "chevron.left.chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                Text("B")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(ParityTheme.buildAccent)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background {
+                ZStack {
+                    ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                    ParityTheme.hudGlassBG
+                }
+                .clipShape(Capsule())
+                .shadow(color: .black.opacity(colorScheme == .light ? 0.11 : 0.50), radius: colorScheme == .light ? 5 : 10, y: colorScheme == .light ? 1.5 : 3)
+            }
+            .overlay(Capsule().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6))
+            .position(x: x, y: y)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            Capsule()
-                .fill(ParityTheme.elevatedBG)
-                .shadow(color: .black.opacity(colorScheme == .light ? 0.16 : 0.45), radius: 8, y: 2)
-        )
-        .overlay(Capsule().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
-        .position(x: x, y: y)
         .transaction { $0.animation = nil }
         .allowsHitTesting(false)
     }
@@ -759,49 +703,193 @@ struct MainWorkspaceView: View {
     }
 
     private var viewportBottomHUD: some View {
-        VStack {
+        VStack(spacing: 8) {
             Spacer()
+
             HStack(alignment: .bottom, spacing: 10) {
                 contextualModeHUD
-
-                Spacer(minLength: 10)
-
-                HStack(spacing: 8) {
-                    if !viewModel.showOverlays {
-                        Text("Overlays hidden (V)")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(ParityTheme.textTertiary)
-                    }
-                    if viewModel.transform.buildOffsetPixels != .zero {
-                        Text(String(format: "offset %+.0f, %+.0fpx", viewModel.transform.buildOffsetPixels.x, viewModel.transform.buildOffsetPixels.y))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(ParityTheme.buildAccent)
-                    }
-                    Text(String(format: "%.0f%%", viewModel.transform.zoom * 100))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(ParityTheme.textSecondary)
-                    if viewModel.transform.zoom > 1.02 || viewModel.transform.pan != .zero {
-                        Button {
-                            viewModel.resetView()
-                        } label: {
-                            Text("Fit")
+                Spacer(minLength: 8)
+                if !viewModel.showOverlays || viewModel.transform.buildOffsetPixels != .zero {
+                    HStack(spacing: 8) {
+                        if !viewModel.showOverlays {
+                            Text("Overlays hidden (V)")
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(ParityTheme.textPrimary)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1.5)
+                                .foregroundStyle(ParityTheme.textTertiary)
                         }
-                        .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.92, allowOuterRecoil: false))
+                        if viewModel.transform.buildOffsetPixels != .zero {
+                            Text(String(format: "offset %+.0f, %+.0fpx", viewModel.transform.buildOffsetPixels.x, viewModel.transform.buildOffsetPixels.y))
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(ParityTheme.buildAccent)
+                        }
                     }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .background {
+                        ZStack {
+                            ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                            ParityTheme.hudGlassBG
+                        }
+                        .clipShape(Capsule())
+                    }
+                    .overlay(Capsule().strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(ParityTheme.elevatedBG.opacity(0.94))
-                .clipShape(Capsule())
-                .overlay(Capsule().strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+
+            // Centered Floating Translucent Apple Tool HUD (Preview / Freeform / Pro Apps pattern)
+            floatingCanvasToolHUD
+                .padding(.bottom, 12)
         }
+    }
+
+    private var floatingCanvasToolHUD: some View {
+        HStack(spacing: 2) {
+            hudToolButton(
+                "magnifyingglass",
+                label: "Loupe",
+                active: viewModel.loupeEnabled,
+                accent: ParityTheme.refAccent,
+                textAccent: ParityTheme.refAccentText,
+                help: "8× Pixel Loupe (Z)"
+            ) {
+                viewModel.loupeEnabled.toggle()
+            }
+
+            hudToolButton(
+                "ruler",
+                label: "Caliper",
+                active: viewModel.isMeasuring,
+                accent: ParityTheme.refAccent,
+                textAccent: ParityTheme.refAccentText,
+                help: "Pixel Caliper (M · Shift locks axis)"
+            ) {
+                viewModel.isMeasuring.toggle()
+            }
+
+            hudToolButton(
+                "viewfinder",
+                label: "Annotate",
+                active: viewModel.isAnnotating,
+                accent: ParityTheme.statusBad,
+                help: "Annotate Defect Box (A)"
+            ) {
+                viewModel.isAnnotating.toggle()
+            }
+
+            hudToolButton(
+                "rectangle.dashed",
+                label: viewModel.ignoreRegions.isEmpty ? "Mask" : "Mask (\(viewModel.ignoreRegions.count))",
+                active: viewModel.isMasking,
+                accent: ParityTheme.refAccent,
+                textAccent: ParityTheme.refAccentText,
+                help: "Draw Ignore Mask Region (G)"
+            ) {
+                viewModel.isMasking.toggle()
+            }
+
+            Rectangle()
+                .fill(ParityTheme.hairline)
+                .frame(width: 0.5, height: 14)
+                .padding(.horizontal, 3)
+
+            hudToolButton(
+                "bolt.horizontal",
+                label: "Flicker",
+                active: viewModel.flickerEnabled,
+                accent: ParityTheme.buildAccent,
+                help: "Flicker A ↔ B (F)"
+            ) {
+                viewModel.flickerEnabled.toggle()
+            }
+            .disabled(!viewModel.hasBothSources)
+            .opacity(viewModel.hasBothSources ? 1 : 0.38)
+
+            hudToolButton(
+                viewModel.isRecordingLive ? "record.circle.fill" : "film",
+                label: viewModel.isRecordingLive ? "Rec" : "Motion",
+                active: viewModel.showMotionBar || viewModel.isRecordingLive,
+                accent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccent,
+                textAccent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccentText,
+                help: "120Hz Motion Scrubber (R)"
+            ) {
+                viewModel.showMotionBar.toggle()
+            }
+
+            Rectangle()
+                .fill(ParityTheme.hairline)
+                .frame(width: 0.5, height: 14)
+                .padding(.horizontal, 3)
+
+            HStack(spacing: 4) {
+                Text(String(format: "%.0f%%", viewModel.transform.zoom * 100))
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(ParityTheme.textSecondary)
+                if viewModel.transform.zoom > 1.02 || viewModel.transform.pan != .zero {
+                    Button {
+                        viewModel.resetView()
+                    } label: {
+                        Text("Fit")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(ParityTheme.refAccentText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, accent: ParityTheme.refAccent, scaleAmount: 0.92, allowOuterRecoil: false))
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4.5)
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                ParityTheme.hudGlassBG
+            }
+            .clipShape(Capsule(style: .continuous))
+            .shadow(color: .black.opacity(colorScheme == .light ? 0.10 : 0.50), radius: colorScheme == .light ? 6 : 16, y: colorScheme == .light ? 2 : 5)
+        }
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.65)
+        )
+    }
+
+    private func hudToolButton(
+        _ symbol: String,
+        label: String,
+        active: Bool,
+        accent: Color,
+        textAccent: Color? = nil,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let fg = textAccent ?? accent
+        return Button(action: action) {
+            HStack(spacing: 4.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                Text(label)
+                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? fg : ParityTheme.textSecondary)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5)
+            .background(active ? accent.opacity(colorScheme == .light ? 0.13 : 0.18) : Color.clear)
+            .clipShape(Capsule(style: .continuous))
+            .animation(ParityMotion.micro, value: active)
+        }
+        .buttonStyle(ParityTactileButtonStyle(
+            kind: .ghost,
+            cornerRadius: 12,
+            accent: accent,
+            scaleAmount: 0.94,
+            active: active,
+            isCapsule: true,
+            allowOuterRecoil: false
+        ))
+        .help(help)
     }
 
     /// Contextual on-canvas quick control strip: only surfaces the exact live parameter for Onion, Heatmap, Flicker, or CVD mode.
@@ -927,9 +1015,15 @@ struct MainWorkspaceView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4.5)
-            .background(ParityTheme.elevatedBG.opacity(0.94))
-            .clipShape(Capsule())
-            .overlay(Capsule().strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+            .background {
+                ZStack {
+                    ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                    ParityTheme.hudGlassBG
+                }
+                .clipShape(Capsule())
+                .shadow(color: .black.opacity(colorScheme == .light ? 0.12 : 0.42), radius: 12, y: 4)
+            }
+            .overlay(Capsule().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6))
             .transition(.opacity.combined(with: .offset(y: 4)))
         }
     }

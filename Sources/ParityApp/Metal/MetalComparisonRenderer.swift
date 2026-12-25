@@ -438,7 +438,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         let passDesc = MTLRenderPassDescriptor()
         passDesc.colorAttachments[0].texture = target
         passDesc.colorAttachments[0].loadAction = .clear
-        let bg: (Double, Double, Double) = isLightMode ? (0.949, 0.953, 0.965) : (0.051, 0.054, 0.060)
+        let bg: (Double, Double, Double) = isLightMode ? (0.910, 0.922, 0.941) : (0.067, 0.071, 0.078)
         passDesc.colorAttachments[0].clearColor = MTLClearColor(red: bg.0, green: bg.1, blue: bg.2, alpha: 1.0)
         passDesc.colorAttachments[0].storeAction = .store
 

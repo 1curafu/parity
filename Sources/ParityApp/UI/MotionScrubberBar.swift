@@ -1,19 +1,24 @@
 import ParityCore
 import SwiftUI
 
-/// Minimalist bottom 120Hz Motion & Spring Scrubber dock with per-frame divergence sparkline,
-/// Peak-overshoot jump, A-B loop markers, Track B offset sync, and Live Recording.
+/// Floating frosted-glass Final Cut Pro / QuickTime motion divergence scrubber dock.
+/// Strips away 14 cluttered micro-buttons into 6 calm macOS controls (transport, frame readout,
+/// speed menu, Track B frame offset, Sync/Loop menu, Rec) over the live divergence sparkline.
 struct MotionScrubberBar: View {
     @Bindable var viewModel: ParityViewModel
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var speedNS
     @State private var recordPulse = false
+    @State private var isScrubbing = false
     private let speeds: [Double] = [0.1, 0.25, 0.5, 1.0]
+
+    private var speedLabel: String {
+        viewModel.playbackSpeed == 1.0 ? "1×" : String(format: "%g×", viewModel.playbackSpeed)
+    }
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
-                // Transport
+                // Calm Apple transport cluster
                 HStack(spacing: 3) {
                     transportIcon("backward.frame.fill", accessibility: "Previous Frame", help: "Previous Frame (,)") {
                         viewModel.stepFrame(by: -1)
@@ -24,11 +29,11 @@ struct MotionScrubberBar: View {
                         Image(systemName: viewModel.isPlayingTimeline ? "pause.fill" : "play.fill")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(ParityTheme.primaryActionInk)
-                            .frame(width: 26, height: 22)
+                            .frame(width: 28, height: 22)
                             .background(ParityTheme.primaryActionFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 5, scaleAmount: 0.92))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 6, scaleAmount: 0.92, allowOuterRecoil: false))
                     .disabled(viewModel.timeline.frameCount <= 1)
                     .opacity(viewModel.timeline.frameCount <= 1 ? 0.35 : 1)
                     .accessibilityLabel(viewModel.isPlayingTimeline ? "Pause Motion Playback" : "Play Motion Sequence")
@@ -50,59 +55,40 @@ struct MotionScrubberBar: View {
                 .foregroundStyle(ParityTheme.textSecondary)
                 .fixedSize()
 
-                // Speed pills
-                HStack(spacing: 2) {
+                // Compact macOS Speed Menu (replaces 4 always-visible micro-pills)
+                Menu {
                     ForEach(speeds, id: \.self) { speed in
-                        let selected = abs(viewModel.playbackSpeed - speed) < 0.01
                         Button {
-                            withAnimation(ParityMotion.tab) {
-                                viewModel.playbackSpeed = speed
-                            }
+                            viewModel.playbackSpeed = speed
                         } label: {
-                            Text(speed == 1.0 ? "1×" : String(format: "%g×", speed))
-                                .font(.system(size: 10, weight: selected ? .semibold : .regular, design: .monospaced))
-                                .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textTertiary)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 3)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(ParityTheme.activePillBG)
-                                            .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                                            .matchedGeometryEffect(id: "speedPill", in: speedNS)
-                                    }
-                                }
-                        }
-                        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4, active: selected))
-                    }
-                }
-                .animation(ParityMotion.tab, value: viewModel.playbackSpeed)
-
-                // Loop In / Out / Peak
-                HStack(spacing: 3) {
-                    miniPillButton("In", active: viewModel.timeline.loopStart != nil, help: "Set Loop In (I)") {
-                        viewModel.setLoopIn()
-                    }
-                    miniPillButton("Out", active: viewModel.timeline.loopEnd != nil, help: "Set Loop Out (O)") {
-                        viewModel.setLoopOut()
-                    }
-                    if viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil {
-                        miniPillButton("×", active: false, help: "Clear Loop Range (L)") {
-                            viewModel.clearLoopRange()
+                            let label = speed == 1.0 ? "1× Normal" : String(format: "%g× Slow Motion", speed)
+                            if abs(viewModel.playbackSpeed - speed) < 0.01 {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
                         }
                     }
-                    miniPillButton("Peak", active: false, help: "Jump to highest motion-divergence frame") {
-                        viewModel.jumpToPeakDivergenceFrame()
-                    }
+                } label: {
+                    Text(speedLabel)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                 }
+                .menuStyle(.borderlessButton)
                 .fixedSize()
                 .disabled(viewModel.timeline.frameCount <= 1)
-                .opacity(viewModel.timeline.frameCount <= 1 ? 0.35 : 1)
+                .opacity(viewModel.timeline.frameCount <= 1 ? 0.4 : 1)
+                .help("Playback Speed")
 
                 Spacer(minLength: 4)
 
-                // Track B offset + Sync Start
-                HStack(spacing: 4) {
+                // Track B frame offset stepper
+                HStack(spacing: 3) {
                     Text("B")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(ParityTheme.buildAccent)
@@ -110,11 +96,12 @@ struct MotionScrubberBar: View {
                     Button { viewModel.nudgeTrackBOffset(by: -1) } label: {
                         Image(systemName: "minus")
                             .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 19, height: 19)
-                            .background(ParityTheme.hoverBG)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                            .frame(width: 20, height: 20)
+                            .background(ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4, accent: ParityTheme.buildAccent, scaleAmount: 0.89))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
                     .accessibilityLabel("Shift Track B Back 1 Frame")
 
                     Text("\(viewModel.timeline.frameOffsetB >= 0 ? "+" : "")\(viewModel.timeline.frameOffsetB)f")
@@ -126,34 +113,46 @@ struct MotionScrubberBar: View {
                     Button { viewModel.nudgeTrackBOffset(by: 1) } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 9, weight: .semibold))
-                            .frame(width: 19, height: 19)
-                            .background(ParityTheme.hoverBG)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4, accent: ParityTheme.buildAccent, scaleAmount: 0.89))
-                    .accessibilityLabel("Shift Track B Forward 1 Frame")
-
-                    Button {
-                        viewModel.autoAlignMotionStart()
-                    } label: {
-                        Text("Sync Start")
-                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(ParityTheme.textPrimary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(ParityTheme.hoverBG)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
-                            )
+                            .frame(width: 20, height: 20)
+                            .background(ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: ParityTheme.buildAccent, scaleAmount: 0.955))
-                    .fixedSize()
-                    .disabled(viewModel.timeline.framesA.count < 2 || viewModel.timeline.framesB.count < 2)
-                    .opacity(viewModel.timeline.framesA.count < 2 || viewModel.timeline.framesB.count < 2 ? 0.35 : 1)
-                    .help("Auto-Align Motion Start (⇧⌘M)")
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
+                    .accessibilityLabel("Shift Track B Forward 1 Frame")
                 }
+
+                // Clean Sync & Loop menu (replaces In / Out / Peak / Sync Start clutter)
+                Menu {
+                    Button("Auto-Align Motion Start (⇧⌘M)") {
+                        viewModel.autoAlignMotionStart()
+                    }
+                    .disabled(viewModel.timeline.framesA.count < 2 || viewModel.timeline.framesB.count < 2)
+
+                    Button("Jump to Peak Divergence Frame") {
+                        viewModel.jumpToPeakDivergenceFrame()
+                    }
+                    Divider()
+                    Button("Set Loop In (I)") { viewModel.setLoopIn() }
+                    Button("Set Loop Out (O)") { viewModel.setLoopOut() }
+                    if viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil {
+                        Button("Clear Loop Range (L)") { viewModel.clearLoopRange() }
+                    }
+                } label: {
+                    Text("Sync")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(viewModel.timeline.frameCount <= 1)
+                .opacity(viewModel.timeline.frameCount <= 1 ? 0.4 : 1)
+                .help("Motion Sync, Peak Jump & A-B Loop")
 
                 // Live record toggle
                 Button {
@@ -168,13 +167,14 @@ struct MotionScrubberBar: View {
                             .font(.system(size: 10.5, weight: .medium))
                     }
                     .foregroundStyle(viewModel.isRecordingLive ? Color.white : ParityTheme.textPrimary)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 8.5)
                     .padding(.vertical, 4)
-                    .background(viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.hoverBG)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5.5).strokeBorder(ParityTheme.hairline, lineWidth: viewModel.isRecordingLive ? 0 : 0.5))
                     .animation(ParityMotion.micro, value: viewModel.isRecordingLive)
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: ParityTheme.statusBad, scaleAmount: 0.95))
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5.5, accent: ParityTheme.statusBad, scaleAmount: 0.95, allowOuterRecoil: false))
                 .fixedSize()
                 .onChange(of: viewModel.isRecordingLive) { _, recording in
                     if recording && !ParityMotion.reduceMotion {
@@ -196,22 +196,33 @@ struct MotionScrubberBar: View {
                     Image(systemName: "film")
                         .font(.system(size: 10.5))
                         .foregroundStyle(ParityTheme.textTertiary)
-                    Text("Drop MP4, MOV, or animated GIF — or attach a Live Window and press Rec to capture a frame-by-frame motion buffer.")
+                    Text("Drop MP4, MOV, or animated GIF — or attach a Live Window and press Rec to capture a motion buffer.")
                         .font(.system(size: 11))
                         .foregroundStyle(ParityTheme.textSecondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
+                .frame(height: 32)
                 .background(ParityTheme.subtleFill)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 dualTrackWithSparkline
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(ParityTheme.chromeBG)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                ParityTheme.hudGlassBG
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(colorScheme == .light ? 0.10 : 0.45), radius: colorScheme == .light ? 8 : 16, y: colorScheme == .light ? 2 : 4)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
+        )
     }
 
     private var dualTrackWithSparkline: some View {
@@ -230,8 +241,8 @@ struct MotionScrubberBar: View {
                     let s = CGFloat(viewModel.timeline.loopStart ?? 0) / CGFloat(maxIdx)
                     let e = CGFloat(viewModel.timeline.loopEnd ?? maxIdx) / CGFloat(maxIdx)
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(ParityTheme.refAccent.opacity(0.12))
-                        .frame(width: max(4, (e - s) * w), height: 36)
+                        .fill(ParityTheme.refAccent.opacity(0.14))
+                        .frame(width: max(4, (e - s) * w), height: 34)
                         .offset(x: s * w)
                 }
 
@@ -265,8 +276,8 @@ struct MotionScrubberBar: View {
                         fillPath.closeSubpath()
 
                         let grad = Gradient(colors: [
-                            ParityTheme.statusBad.opacity(0.32),
-                            ParityTheme.buildAccent.opacity(0.10),
+                            ParityTheme.statusBad.opacity(0.28),
+                            ParityTheme.buildAccent.opacity(0.08),
                             Color.clear
                         ])
                         ctx.fill(
@@ -277,18 +288,17 @@ struct MotionScrubberBar: View {
                                 endPoint: CGPoint(x: 0, y: size.height)
                             )
                         )
-                        ctx.stroke(linePath, with: .color(ParityTheme.statusBad.opacity(0.85)), lineWidth: 1.35)
+                        ctx.stroke(linePath, with: .color(ParityTheme.statusBad.opacity(0.88)), lineWidth: 1.4)
 
                         if let pt = peakPoint, peakScore > 0.002 {
                             let halo = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
                             ctx.fill(Path(ellipseIn: halo), with: .color(ParityTheme.statusBad.opacity(0.24)))
-                            let dot = CGRect(x: pt.x - 2, y: pt.y - 2, width: 4, height: 4)
+                            let dot = CGRect(x: pt.x - 2.2, y: pt.y - 2.2, width: 4.4, height: 4.4)
                             ctx.fill(Path(ellipseIn: dot), with: .color(ParityTheme.statusBad))
                         }
                     }
-                    .frame(height: 18)
+                    .frame(height: 17)
 
-                    // Track A
                     Capsule()
                         .fill(ParityTheme.subtleFill)
                         .overlay(alignment: .leading) {
@@ -298,7 +308,6 @@ struct MotionScrubberBar: View {
                         }
                         .frame(height: 3.5)
 
-                    // Track B (glides smoothly when Sync Start or offset changes)
                     Capsule()
                         .fill(ParityTheme.subtleFill)
                         .overlay(alignment: .leading) {
@@ -313,49 +322,66 @@ struct MotionScrubberBar: View {
                         .clipped()
                 }
 
-                // Architectural Playhead needle + top cap (1:1 immediate frame tracking)
+                // Calibrated Apple Blue Playhead needle + live optical vernier capsule while scrubbing/playing
                 VStack(spacing: 0) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(ParityTheme.textPrimary)
+                        .fill(ParityTheme.refAccent)
                         .frame(width: 7, height: 4.5)
                     Rectangle()
-                        .fill(ParityTheme.textPrimary)
-                        .frame(width: 1.5, height: 30)
+                        .fill(ParityTheme.refAccent)
+                        .frame(width: 1.6, height: 28)
                 }
                 .offset(x: min(max(0, playheadX - 3.5), w - 7))
                 .transaction { $0.animation = nil }
+
+                if isScrubbing || viewModel.isPlayingTimeline {
+                    let frameIdx = viewModel.timeline.currentFrame
+                    let deltaVal = curve.indices.contains(frameIdx) ? curve[frameIdx] : 0.0
+                    let offsetTag = viewModel.timeline.frameOffsetB != 0
+                        ? String(format: " · %+df", viewModel.timeline.frameOffsetB)
+                        : ""
+                    let vernierLabel = String(format: "F%03d%@ · Δ %.1f%%", frameIdx, offsetTag, deltaVal * 100.0)
+                    let clampedVernierX = min(max(playheadX, 64), max(64, w - 64))
+                    Text(vernierLabel)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 2.5)
+                        .background {
+                            ZStack {
+                                ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                                ParityTheme.hudGlassBG
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .shadow(color: .black.opacity(colorScheme == .light ? 0.10 : 0.45), radius: 6, y: 2)
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
+                        )
+                        .position(x: clampedVernierX, y: -44)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        if !isScrubbing { isScrubbing = true }
                         viewModel.stopPlayback()
                         let frac = min(max(value.location.x / w, 0), 1)
                         viewModel.seekFrame(to: Int((frac * CGFloat(maxIdx)).rounded()))
                     }
+                    .onEnded { _ in
+                        withAnimation(ParityMotion.micro) {
+                            isScrubbing = false
+                        }
+                    }
             )
         }
-        .frame(height: 36)
-    }
-
-    private func miniPillButton(_ title: String, active: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? ParityTheme.refAccent : ParityTheme.textSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3.5)
-                .background(active ? ParityTheme.refAccent.opacity(0.14) : ParityTheme.hoverBG)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .animation(ParityMotion.micro, value: active)
-        }
-        .buttonStyle(ParityTactileButtonStyle(
-            kind: .surface,
-            cornerRadius: 4,
-            accent: active ? ParityTheme.refAccent : nil,
-            scaleAmount: 0.93
-        ))
-        .help(help)
+        .frame(height: 34)
     }
 
     private func transportIcon(_ symbol: String, accessibility: String, help: String, action: @escaping () -> Void) -> some View {
@@ -364,10 +390,10 @@ struct MotionScrubberBar: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(ParityTheme.textSecondary)
                 .frame(width: 24, height: 22)
-                .background(ParityTheme.hoverBG)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
-        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, scaleAmount: 0.91))
+        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5.5, scaleAmount: 0.91, allowOuterRecoil: false))
         .disabled(viewModel.timeline.frameCount <= 1)
         .opacity(viewModel.timeline.frameCount <= 1 ? 0.35 : 1)
         .accessibilityLabel(accessibility)

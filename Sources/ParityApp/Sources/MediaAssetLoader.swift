@@ -68,7 +68,7 @@ enum MediaAssetLoader {
     /// and accurate effective FPS (no 4× fast-forward on long recordings!).
     static func loadVideoFrames(
         from url: URL,
-        maxFrames: Int = 180,
+        maxFrames: Int = 240,
         maxVideoDimension: Int = 1600
     ) async throws -> (frames: [CapturedFrame], fps: Double) {
         let asset = AVURLAsset(url: url)

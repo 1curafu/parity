@@ -21,6 +21,7 @@ struct ComparisonCanvasView: NSViewRepresentable {
         mtkView.autoResizeDrawable = true
         mtkView.framebufferOnly = true
         mtkView.coordinator = context.coordinator
+        mtkView.syncProMotionDisplayCadence()
 
         viewModel.renderer.attachedView = mtkView
         viewModel.updateRenderingCadence()
@@ -32,14 +33,15 @@ struct ComparisonCanvasView: NSViewRepresentable {
         context.coordinator.viewModel = viewModel
         nsView.coordinator = context.coordinator
         viewModel.renderer.attachedView = nsView
+        nsView.syncProMotionDisplayCadence()
         nsView.clearColor = Self.clearColor(isLightMode: viewModel.resolvedIsLightMode)
         viewModel.syncRendererUniforms()
     }
 
     private static func clearColor(isLightMode: Bool) -> MTLClearColor {
         isLightMode
-            ? MTLClearColor(red: 0.949, green: 0.953, blue: 0.965, alpha: 1.0)
-            : MTLClearColor(red: 0.051, green: 0.054, blue: 0.060, alpha: 1.0)
+            ? MTLClearColor(red: 0.910, green: 0.922, blue: 0.941, alpha: 1.0)
+            : MTLClearColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 1.0)
     }
 
     static func dismantleNSView(_ nsView: InteractiveParityMTKView, coordinator: Coordinator) {
@@ -552,8 +554,25 @@ final class InteractiveParityMTKView: MTKView {
         coordinator?.handleViewportResize(bounds.size)
     }
 
+    func syncProMotionDisplayCadence() {
+        let displayFPS = window?.screen?.maximumFramesPerSecond ?? 120
+        let targetFPS = max(120, displayFPS)
+        if preferredFramesPerSecond != targetFPS {
+            preferredFramesPerSecond = targetFPS
+        }
+        if let metalLayer = layer as? CAMetalLayer {
+            metalLayer.displaySyncEnabled = true
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncProMotionDisplayCadence()
+    }
+
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        syncProMotionDisplayCadence()
         setNeedsDisplay(bounds)
     }
 

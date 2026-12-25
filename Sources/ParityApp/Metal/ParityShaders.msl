@@ -52,7 +52,7 @@ vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
 }
 
 static inline float3 studioCanvas(uint isLightMode) {
-    return isLightMode != 0 ? float3(0.949, 0.953, 0.965) : float3(0.051, 0.054, 0.060);
+    return isLightMode != 0 ? float3(0.910, 0.922, 0.941) : float3(0.067, 0.071, 0.078);
 }
 
 static inline float3 studioChecker(float2 pixelCoord, uint isLightMode, float backingScale) {
@@ -66,8 +66,8 @@ static inline float3 studioChecker(float2 pixelCoord, uint isLightMode, float ba
 }
 
 static inline float3 outerCanvasColor(float2 pixelCoord, uint isLightMode, uint backdropMode, float backingScale) {
-    if (backdropMode == 1) return float3(0.051, 0.054, 0.060);
-    if (backdropMode == 2) return float3(0.949, 0.953, 0.965);
+    if (backdropMode == 1) return float3(0.067, 0.071, 0.078);
+    if (backdropMode == 2) return float3(0.910, 0.922, 0.941);
     if (backdropMode == 3) return studioChecker(pixelCoord, isLightMode, backingScale);
     // Auto: calm clean studio canvas outside image bounds (Figma/Photoshop standard — no noisy outer checkerboard).
     return studioCanvas(isLightMode);

@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T11:16:00Z",
+  "title": "Design System: Parity",
+  "extensions": {
+    "colorMeta": {
+      "apple-action-blue-dark": {
+        "role": "primary",
+        "displayName": "Apple Action Blue (Dark)",
+        "canonical": "#066ce1",
+        "tonalRamp": [
+          "oklch(24% 0.08 256)",
+          "oklch(34% 0.12 256)",
+          "oklch(45% 0.16 256)",
+          "oklch(55% 0.19 256)",
+          "oklch(65% 0.17 256)",
+          "oklch(76% 0.13 256)",
+          "oklch(87% 0.07 256)",
+          "oklch(95% 0.02 256)"
+        ]
+      },
+      "apple-action-blue-light": {
+        "role": "primary",
+        "displayName": "Apple Action Blue (Light)",
+        "canonical": "#0066db",
+        "tonalRamp": [
+          "oklch(23% 0.08 257)",
+          "oklch(33% 0.12 257)",
+          "oklch(44% 0.16 257)",
+          "oklch(53% 0.19 257)",
+          "oklch(64% 0.17 257)",
+          "oklch(75% 0.12 257)",
+          "oklch(86% 0.07 257)",
+          "oklch(95% 0.02 257)"
+        ]
+      },
+      "reference-cobalt-dark": {
+        "role": "secondary",
+        "displayName": "Reference Cobalt",
+        "canonical": "#0a84ff",
+        "tonalRamp": [
+          "oklch(25% 0.09 254)",
+          "oklch(36% 0.14 254)",
+          "oklch(48% 0.18 254)",
+          "oklch(61% 0.20 254)",
+          "oklch(72% 0.16 254)",
+          "oklch(81% 0.11 254)",
+          "oklch(90% 0.06 254)",
+          "oklch(96% 0.02 254)"
+        ]
+      },
+      "reference-cobalt-text-dark": {
+        "role": "secondary",
+        "displayName": "Reference Cobalt Ink (Dark AA)",
+        "canonical": "#68b7ff",
+        "tonalRamp": [
+          "oklch(26% 0.06 250)",
+          "oklch(38% 0.09 250)",
+          "oklch(50% 0.12 250)",
+          "oklch(63% 0.14 250)",
+          "oklch(75% 0.13 250)",
+          "oklch(84% 0.09 250)",
+          "oklch(91% 0.05 250)",
+          "oklch(96% 0.02 250)"
+        ]
+      },
+      "build-signal-amber-dark": {
+        "role": "secondary",
+        "displayName": "Build Signal Amber (Dark)",
+        "canonical": "#ff9f0a",
+        "tonalRamp": [
+          "oklch(26% 0.06 66)",
+          "oklch(38% 0.10 66)",
+          "oklch(50% 0.14 66)",
+          "oklch(64% 0.17 66)",
+          "oklch(76% 0.17 66)",
+          "oklch(84% 0.14 66)",
+          "oklch(91% 0.08 66)",
+          "oklch(96% 0.03 66)"
+        ]
+      },
+      "critical-crimson-dark": {
+        "role": "tertiary",
+        "displayName": "Critical Crimson (Dark)",
+        "canonical": "#ff453a",
+        "tonalRamp": [
+          "oklch(24% 0.08 27)",
+          "oklch(36% 0.14 27)",
+          "oklch(48% 0.18 27)",
+          "oklch(62% 0.21 27)",
+          "oklch(71% 0.18 27)",
+          "oklch(80% 0.12 27)",
+          "oklch(89% 0.06 27)",
+          "oklch(96% 0.02 27)"
+        ]
+      },
+      "pass-emerald-dark": {
+        "role": "tertiary",
+        "displayName": "Pass Emerald (Dark)",
+        "canonical": "#30d158",
+        "tonalRamp": [
+          "oklch(25% 0.07 148)",
+          "oklch(37% 0.11 148)",
+          "oklch(50% 0.15 148)",
+          "oklch(64% 0.18 148)",
+          "oklch(74% 0.18 148)",
+          "oklch(83% 0.13 148)",
+          "oklch(91% 0.07 148)",
+          "oklch(96% 0.02 148)"
+        ]
+      },
+      "xdr-darkroom-ground": {
+        "role": "neutral",
+        "displayName": "XDR Darkroom Ground",
+        "canonical": "#111214",
+        "tonalRamp": [
+          "oklch(17% 0.005 264)",
+          "oklch(23% 0.006 264)",
+          "oklch(32% 0.006 264)",
+          "oklch(44% 0.006 264)",
+          "oklch(58% 0.006 264)",
+          "oklch(73% 0.005 264)",
+          "oklch(86% 0.004 264)",
+          "oklch(95% 0.003 264)"
+        ]
+      },
+      "studio-daylight-ground": {
+        "role": "neutral",
+        "displayName": "Studio Daylight Ground",
+        "canonical": "#e8ebf0",
+        "tonalRamp": [
+          "oklch(19% 0.006 258)",
+          "oklch(30% 0.007 258)",
+          "oklch(42% 0.007 258)",
+          "oklch(56% 0.007 258)",
+          "oklch(70% 0.007 258)",
+          "oklch(83% 0.007 258)",
+          "oklch(93% 0.006 258)",
+          "oklch(97% 0.004 258)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Welcome stage primary heading (23pt SF Pro Semibold)." },
+      "headline": { "displayName": "Headline", "purpose": "Focused Parity Guide topic stage heading (19pt SF Pro Semibold)." },
+      "title": { "displayName": "Title", "purpose": "Sheet headers, split-drop action titles, and expanded defect headers." },
+      "body": { "displayName": "Body", "purpose": "Standard macOS controls, segmented items, sidebar rows, and guidance." },
+      "label": { "displayName": "Label", "purpose": "Floating HUD tool captions and inspector section titles." },
+      "telemetry": { "displayName": "Telemetry", "purpose": "Tabular SF Mono strictly for ΔE, coordinates, #HEX, fps, and keycaps." },
+      "metric-specimen": { "displayName": "Metric Specimen", "purpose": "Open typographic Parity Match readout (28pt SF Mono Semibold)." }
+    },
+    "shadows": [
+      {
+        "name": "hud-float-dark",
+        "value": "0 5px 16px rgba(0, 0, 0, 0.50)",
+        "purpose": "Floating .hudWindow glass capsules and Motion Scrubber over Dark Mode canvas."
+      },
+      {
+        "name": "hud-float-light",
+        "value": "0 2px 6px rgba(0, 0, 0, 0.10)",
+        "purpose": "Crisp low-bloom contact shadow for floating HUD glass in Light Mode."
+      },
+      {
+        "name": "primary-contact",
+        "value": "0 1.5px 4px rgba(0, 0, 0, 0.36)",
+        "purpose": "Restrained neutral contact shadow grounding Apple Action Blue CTAs."
+      },
+      {
+        "name": "segment-thumb",
+        "value": "0 1px 2.5px rgba(0, 0, 0, 0.32)",
+        "purpose": "Subtle elevation under active macOS segmented-control thumb."
+      }
+    ],
+    "motion": [
+      { "name": "micro", "value": "cubic-bezier(0.22, 1, 0.36, 1) 130ms", "purpose": "Fades, value updates, and active state tinting." },
+      { "name": "hover", "value": "cubic-bezier(0.22, 1, 0.36, 1) 110ms", "purpose": "Specular mini-border illumination on hover." },
+      { "name": "press", "value": "spring(response: 0.21, dampingFraction: 0.72)", "purpose": "Physical key-dip and critically damped tactile recoil on click." },
+      { "name": "tab", "value": "snappy(duration: 0.20, extraBounce: 0)", "purpose": "Matched-geometry glide for segmented controls and sidebar tabs." },
+      { "name": "panel", "value": "snappy(duration: 0.22, extraBounce: 0)", "purpose": "Inspector drawer, Motion Scrubber dock, and progressive-disclosure rows." },
+      { "name": "pro-motion", "value": "120Hz VSync (CAMetalLayer.displaySyncEnabled)", "purpose": "Split curtain, camera glide, live ScreenCaptureKit, and motion playback." }
+    ],
+    "breakpoints": [
+      { "name": "split-view-min", "value": "740px" },
+      { "name": "narrow-studio", "value": "1080px" },
+      { "name": "default-studio", "value": "1360px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Single Apple Action Blue CTA per viewport (Open Interactive Demo, Copy AI Fix Prompt, Export when Inspector closed, Done).",
+      "html": "<button class=\"ds-btn-primary\"><span>Copy AI Fix Prompt</span><kbd class=\"ds-btn-kbd\">⌘E</kbd></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 220px; background: #066ce1; color: #ffffff; border: 0.5px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 9px 14px; font: 500 12.5px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; box-shadow: 0 1.5px 4px rgba(0,0,0,0.36); cursor: pointer; transition: transform 140ms cubic-bezier(0.22,1,0.36,1), filter 110ms ease-out, box-shadow 110ms ease-out; } .ds-btn-primary:hover { filter: brightness(1.06); box-shadow: 0 0 0 2px rgba(6,108,225,0.36), 0 2px 6px rgba(0,0,0,0.36); } .ds-btn-primary:focus-visible { outline: 2px solid #68b7ff; outline-offset: 2px; } .ds-btn-primary:active { transform: translateY(0.75px) scale(0.972); } .ds-btn-kbd { font: 500 10.5px/1 'SF Mono', ui-monospace, monospace; opacity: 0.8; }"
+    },
+    {
+      "name": "Secondary Surface Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Quiet frosted macOS surface action (Open Session…, Export Standalone Report…, Reload Demo).",
+      "html": "<button class=\"ds-btn-surface\">Open Session…</button>",
+      "css": ".ds-btn-surface { display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.055); color: #f2f3f5; border: 0.5px solid rgba(255,255,255,0.085); border-radius: 8px; padding: 9px 16px; font: 500 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; transition: background 110ms ease-out, border-color 110ms ease-out, transform 140ms cubic-bezier(0.22,1,0.36,1); } .ds-btn-surface:hover { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.26); } .ds-btn-surface:focus-visible { outline: 2px solid #68b7ff; outline-offset: 2px; } .ds-btn-surface:active { transform: translateY(0.75px) scale(0.966); background: rgba(255,255,255,0.13); }"
+    },
+    {
+      "name": "Mode Segmented Control",
+      "kind": "nav",
+      "refersTo": "segmented-control",
+      "description": "Centered pure-SF-Pro 4-mode workspace switcher in the 48pt unified toolbar.",
+      "html": "<div class=\"ds-seg-track\" role=\"tablist\"><button class=\"ds-seg-item ds-seg-active\" role=\"tab\" aria-selected=\"true\">Split</button><button class=\"ds-seg-item\" role=\"tab\">Onion</button><button class=\"ds-seg-item\" role=\"tab\">Diff</button><button class=\"ds-seg-item\" role=\"tab\">Side-by-Side</button></div>",
+      "css": ".ds-seg-track { display: inline-flex; gap: 2px; padding: 2.5px; background: rgba(255,255,255,0.055); border: 0.5px solid rgba(255,255,255,0.085); border-radius: 8.5px; } .ds-seg-item { border: 0.5px solid transparent; background: transparent; color: #9ea3ae; border-radius: 6px; padding: 5px 9px; font: 400 12px/1.15 -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; transition: background 110ms ease-out, color 110ms ease-out; } .ds-seg-item:hover:not(.ds-seg-active) { background: rgba(255,255,255,0.08); color: #f2f3f5; } .ds-seg-item:focus-visible { outline: 2px solid #68b7ff; outline-offset: 1px; } .ds-seg-active { background: #31343e; color: #f2f3f5; font-weight: 500; border-color: rgba(255,255,255,0.085); box-shadow: 0 1px 2.5px rgba(0,0,0,0.32); }"
+    },
+    {
+      "name": "Unified A ⇄ B Source Pill",
+      "kind": "nav",
+      "refersTo": "source-pill",
+      "description": "Toolbar Zone 1 frosted capsule pairing Reference A, Swap, and Build B in one compact slot.",
+      "html": "<div class=\"ds-source-pill\"><button class=\"ds-source-slot\"><span class=\"ds-dot-a\"></span>Deploy Card · Proto</button><button class=\"ds-source-swap\" aria-label=\"Swap A and B\"><svg width=\"11\" height=\"11\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 5h12M10 2l4 3-4 3M14 11H2M6 8l-4 3 4 3\"/></svg></button><button class=\"ds-source-slot\"><span class=\"ds-dot-b\"></span>Deploy Card · Build</button></div>",
+      "css": ".ds-source-pill { display: inline-flex; align-items: center; gap: 2px; padding: 3px 4px; background: rgba(255,255,255,0.055); border: 0.5px solid rgba(255,255,255,0.085); border-radius: 9999px; } .ds-source-slot { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: none; border-radius: 9999px; background: transparent; color: #f2f3f5; font: 500 11.5px/1.15 -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; transition: background 110ms ease-out; } .ds-source-slot:hover { background: rgba(255,255,255,0.08); } .ds-source-slot:focus-visible, .ds-source-swap:focus-visible { outline: 2px solid #68b7ff; outline-offset: 1px; } .ds-source-swap { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: none; border-radius: 9999px; background: transparent; color: #868c99; cursor: pointer; } .ds-source-swap:hover { background: rgba(255,255,255,0.08); color: #f2f3f5; } .ds-dot-a { width: 6.5px; height: 6.5px; border-radius: 9999px; background: #0a84ff; } .ds-dot-b { width: 6.5px; height: 6.5px; border-radius: 9999px; background: #ff9f0a; }"
+    },
+    {
+      "name": "Floating Canvas Tool HUD",
+      "kind": "custom",
+      "refersTo": "floating-hud",
+      "description": "Centered bottom .hudWindow glass capsule replacing crowded top toolbar icon rows.",
+      "html": "<div class=\"ds-hud\"><button class=\"ds-hud-btn\">Loupe</button><button class=\"ds-hud-btn\">Caliper</button><button class=\"ds-hud-btn\">Annotate</button><button class=\"ds-hud-btn\">Mask</button><span class=\"ds-hud-sep\"></span><button class=\"ds-hud-btn ds-hud-active\">Motion</button><span class=\"ds-hud-sep\"></span><span class=\"ds-hud-zoom\">100%</span></div>",
+      "css": ".ds-hud { display: inline-flex; align-items: center; gap: 2px; padding: 4.5px 6px; background: rgba(30,32,38,0.84); backdrop-filter: blur(18px); border: 0.65px solid rgba(255,255,255,0.15); border-radius: 9999px; box-shadow: 0 5px 16px rgba(0,0,0,0.50); } .ds-hud-btn { border: none; background: transparent; color: #9ea3ae; border-radius: 9999px; padding: 5px 9px; font: 500 11px/1.15 -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; transition: background 110ms ease-out, color 110ms ease-out; } .ds-hud-btn:hover { background: rgba(255,255,255,0.08); color: #f2f3f5; } .ds-hud-btn:focus-visible { outline: 2px solid #68b7ff; outline-offset: 1px; } .ds-hud-active { background: rgba(10,132,255,0.18); color: #68b7ff; font-weight: 600; } .ds-hud-sep { width: 0.5px; height: 14px; margin: 0 3px; background: rgba(255,255,255,0.085); } .ds-hud-zoom { padding: 0 6px; font: 500 10.5px/1 'SF Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; color: #9ea3ae; }"
+    },
+    {
+      "name": "Magnetic Optical Vernier Pill",
+      "kind": "chip",
+      "refersTo": "vernier-pill",
+      "description": "Signature calibrated frosted-glass readout shared by the Split Curtain divider and 120Hz Motion Playhead.",
+      "html": "<div class=\"ds-vernier\">50% · ΔE 2.9</div>",
+      "css": ".ds-vernier { display: inline-flex; align-items: center; padding: 3.5px 8.5px; background: rgba(30,32,38,0.84); backdrop-filter: blur(16px); border: 0.6px solid rgba(255,255,255,0.15); border-radius: 6px; color: #f2f3f5; font: 500 10px/1.15 'SF Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; box-shadow: 0 3px 10px rgba(0,0,0,0.48); }"
+    },
+    {
+      "name": "Progressive-Disclosure Defect Row",
+      "kind": "card",
+      "refersTo": "button-secondary",
+      "description": "Flat hairline-separated inspector defect row expanding on selection with translucent selectionTint and zero nested borders.",
+      "html": "<div class=\"ds-defect-list\"><button class=\"ds-defect-row ds-defect-selected\"><div class=\"ds-defect-head\"><span class=\"ds-defect-badge\">1</span><span class=\"ds-defect-title\">Bottom-center shift &amp; color</span></div><div class=\"ds-defect-meta\">sky-400 → blue-600 · <span class=\"ds-defect-shift\">+6, +4px</span></div></button><div class=\"ds-defect-sep\"></div><button class=\"ds-defect-row\"><div class=\"ds-defect-head\"><span class=\"ds-defect-badge ds-badge-warn\">2</span><span class=\"ds-defect-title\">Top-right color / style drift</span><span class=\"ds-defect-de\">ΔE 11.7</span></div><div class=\"ds-defect-meta\">53% match · Critical</div></button></div>",
+      "css": ".ds-defect-list { width: 280px; background: #191a1f; border-radius: 8px; padding: 6px; font-family: -apple-system, BlinkMacSystemFont, sans-serif; } .ds-defect-row { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 9px 10px; border-radius: 8px; cursor: pointer; transition: background 110ms ease-out; } .ds-defect-row:hover { background: rgba(255,255,255,0.06); } .ds-defect-row:focus-visible { outline: 2px solid #68b7ff; outline-offset: 1px; } .ds-defect-selected { background: rgba(10,132,255,0.16); } .ds-defect-head { display: flex; align-items: center; gap: 7px; } .ds-defect-badge { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 9999px; background: #cc2424; color: #fff; font: 700 9.5px/1 'SF Mono', monospace; flex-shrink: 0; } .ds-badge-warn { background: #b8590a; } .ds-defect-title { color: #f2f3f5; font-size: 12.5px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-defect-de { color: #9ea3ae; font: 500 10.5px/1 'SF Mono', monospace; } .ds-defect-meta { margin-top: 4px; padding-left: 24px; color: #9ea3ae; font: 400 10.5px/1.2 'SF Mono', monospace; } .ds-defect-shift { color: #ff9f0a; font-weight: 500; } .ds-defect-sep { height: 0.5px; margin: 2px 8px; background: rgba(255,255,255,0.085); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Cupertino Pro-Video Darkroom",
+    "overview": "Parity is designed like an Apple optical grading and verification instrument—drawn from the craft lineage of Final Cut Pro, Pro Display XDR reference monitors, and Xcode Instruments. Because engineers and designers judge subtle CIE Lab color drifts and 1px geometry shifts inside the canvas, the surrounding interface must recede into a D65 color-neutral stage with authentic macOS translucency (NSVisualEffectView), machined 0.5pt hairlines, and quiet SF Pro typography.\n\nEvery chrome decision is governed by restraint and progressive disclosure. Instead of dense web-style icon strips, stacked bordered cards, or decorative SaaS marketing patterns, Parity allocates ~85% of the window to the compared artwork, groups top-bar chrome into three calm zones, floats canvas tools in a translucent Preview/Freeform-style glass capsule, and reveals deep optical/accessibility telemetry only when a defect row is expanded or a mode requires it.",
+    "keyCharacteristics": [
+      "Calibrated D65 neutral canvas ground in both macOS Dark Mode and Light Mode so compared UI colors read accurately.",
+      "True macOS AppKit vibrancy (NSVisualEffectView with .headerView, .sidebar, and .hudWindow materials) paired with 0.5pt machined hairlines.",
+      "Pure SF Pro interface hierarchy with tabular SF Mono reserved strictly for measured coordinates, #HEX, ΔE, MSSIM, and 120Hz frame counters.",
+      "Signature Magnetic Optical Vernier: the split curtain and 120Hz motion playhead share one floating frosted-glass readout grammar showing live position and divergence only where the eye is tracking.",
+      "Tactile, critically damped 120Hz ProMotion micro-interactions (ParityTactileButtonStyle + Force Touch alignment haptics) that honor macOS Reduce Motion."
+    ],
+    "rules": [
+      {
+        "name": "The Single Primary Action Rule",
+        "body": "At most one solid Apple Action Blue fill appears in any viewport state. When the Inspector sidebar is open, Copy AI Fix Prompt carries the primary fill and toolbar Export steps down to a neutral frosted surface; when the Inspector closes, Export promotes to primary.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tinted Ink Contrast Rule",
+        "body": "Never render mid-blue #0a84ff text or symbols over a blue-tinted dark surface; use the high-luminance text token (#68b7ff) for ink while reserving #0a84ff for dots, strokes, and progress fills.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Eyebrow Rule",
+        "body": "Headings carry their own weight. Never place an all-caps monospaced kicker or eyebrow label above a section title or metric specimen.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Numerals Rule",
+        "body": "Every live value that updates during scrubbing, zooming, or dragging uses .monospacedDigit() so adjacent chrome never jitters horizontally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero Nested-Card Rule",
+        "body": "Inside a translucent sidebar, inspector drawer, or guide pane, never place bordered cards inside bordered cards. Separate peer groups with 0.5pt hairlines and distinguish nested wells with subtle translucent fill alone.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Neutral Shadow Rule",
+        "body": "Every elevation shadow uses pure black alpha with a downward vertical offset. Colored shadows or zero-offset halos around buttons are prohibited.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do back toolbars, sidebars, and floating HUDs with real NSVisualEffectView materials (.headerView, .sidebar, .hudWindow) tinted cleanly over canvasBG.",
+      "Do enforce WCAG AA contrast (>= 4.5:1) in both macOS Light Mode and Dark Mode—specifically using #68b7ff (refAccentText) for blue text/glyphs on dark tinted surfaces and #066ce1 / #0066db for white-on-blue primary buttons.",
+      "Do keep at most one solid Apple Action Blue primary button per screen (Copy AI Fix Prompt vs Export, Done in sheets, Open Interactive Demo on Welcome).",
+      "Do use native macOS Menu indicators (.menuStyle(.borderlessButton) without manual chevrons) and native Picker controls so controls never draw double chevrons.",
+      "Do reserve 72pt bottom clearance when clamping floating canvas overlays like PixelLoupeHUD so they never collide behind the bottom tool HUD.",
+      "Do sync MTKView.preferredFramesPerSecond to max(120, screen.maximumFramesPerSecond) with CAMetalLayer.displaySyncEnabled = true and verify layout down to 740x680pt MacBook Split View."
+    ],
+    "donts": [
+      "Don't stack bordered cards inside translucent inspector drawers, Adjust tabs, or Guide panes—use 0.5pt hairlines and flat inset wells instead.",
+      "Don't place uppercase monospaced eyebrow/kicker labels above headings, numbered 01 / 02 / 03 bento grids, VS split circles, or dot-matrix backdrops anywhere in the app.",
+      "Don't draw one-sided colored left borders or stripes on rounded rows or cards.",
+      "Don't cast colored neon glow shadows around primary buttons or status chips; use subtle neutral black contact shadows only.",
+      "Don't pack unlabeled icon strips into the top toolbar or expose 14+ micro-buttons in the Motion Scrubber—keep secondary parameters inside native macOS Menu popovers and the floating bottom tool HUD."
+    ]
+  }
+}

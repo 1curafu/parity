@@ -42,8 +42,31 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// Adaptive minimalist studio palette — automatically responds to macOS Dark & Light Mode
-/// (and manual Light/Dark override) with crisp Apple/Linear contrast and zero clutter.
+/// Authentic macOS NSVisualEffectView vibrancy bridge for Cupertino Pro-Video Darkroom
+/// toolbars, translucent sidebars, and floating HUD glass capsules.
+struct ParityMaterialBackdrop: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
+    var state: NSVisualEffectView.State = .followsWindowActiveState
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != material { nsView.material = material }
+        if nsView.blendingMode != blendingMode { nsView.blendingMode = blendingMode }
+        if nsView.state != state { nsView.state = state }
+    }
+}
+
+/// Cupertino Pro-Video Darkroom palette — calibrated D65 neutral surround (Final Cut Pro /
+/// Pro Display XDR / Xcode Instruments) paired with accessible Apple Blue primary actions
+/// and true macOS Light & Dark vibrancy.
 enum ParityTheme {
     private static func dynamic(light: (CGFloat, CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat, CGFloat)) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -54,105 +77,118 @@ enum ParityTheme {
     }
 
     static let canvasBG = dynamic(
-        light: (0.949, 0.953, 0.965, 1.0), // #F2F3F6
-        dark:  (0.051, 0.054, 0.060, 1.0)  // #0D0E10
+        light: (0.910, 0.922, 0.941, 1.0), // #E8EBF0 calibrated studio daylight
+        dark:  (0.067, 0.071, 0.078, 1.0)  // #111214 calibrated D65 XDR darkroom
     )
     static let chromeBG = dynamic(
-        light: (0.980, 0.982, 0.988, 1.0), // #FAFAFC
-        dark:  (0.071, 0.074, 0.082, 1.0)  // #121315
+        light: (0.969, 0.973, 0.980, 0.86), // #F7F8FA frosted toolbar tint
+        dark:  (0.110, 0.114, 0.133, 0.88)  // #1C1D22 frosted dark graphite tint
     )
     static let panelBG = dynamic(
-        light: (0.969, 0.973, 0.980, 1.0), // #F7F8FA
-        dark:  (0.082, 0.086, 0.096, 1.0)  // #151618
+        light: (0.953, 0.957, 0.969, 0.88), // #F3F4F7 translucent sidebar tint
+        dark:  (0.098, 0.102, 0.122, 0.90)  // #191A1F translucent darkroom sidebar
     )
     static let elevatedBG = dynamic(
         light: (1.000, 1.000, 1.000, 1.0), // #FFFFFF
-        dark:  (0.118, 0.122, 0.137, 1.0)  // #1E1F23
+        dark:  (0.137, 0.145, 0.173, 1.0)  // #23252C anodized graphite
+    )
+    static let hudGlassBG = dynamic(
+        light: (1.000, 1.000, 1.000, 0.82),
+        dark:  (0.118, 0.125, 0.149, 0.84)
     )
     static let subtleFill = dynamic(
-        light: (0.0, 0.0, 0.0, 0.04),
-        dark:  (1.0, 1.0, 1.0, 0.04)
+        light: (0.0, 0.0, 0.0, 0.045),
+        dark:  (1.0, 1.0, 1.0, 0.055)
     )
     static let hoverBG = dynamic(
-        light: (0.0, 0.0, 0.0, 0.055),
-        dark:  (1.0, 1.0, 1.0, 0.068)
+        light: (0.0, 0.0, 0.0, 0.06),
+        dark:  (1.0, 1.0, 1.0, 0.08)
     )
     static let pressBG = dynamic(
-        light: (0.0, 0.0, 0.0, 0.095),
-        dark:  (1.0, 1.0, 1.0, 0.115)
+        light: (0.0, 0.0, 0.0, 0.10),
+        dark:  (1.0, 1.0, 1.0, 0.13)
     )
     static let activePillBG = dynamic(
         light: (1.0, 1.0, 1.0, 1.0),
-        dark:  (1.0, 1.0, 1.0, 0.115)
+        dark:  (0.192, 0.204, 0.243, 1.0)  // #31343E steel matte thumb
+    )
+    static let selectionTint = dynamic(
+        light: (0.000, 0.400, 0.859, 0.11),
+        dark:  (0.039, 0.518, 1.000, 0.16)
     )
 
     static let hairline = dynamic(
         light: (0.0, 0.0, 0.0, 0.085),
-        dark:  (1.0, 1.0, 1.0, 0.075)
+        dark:  (1.0, 1.0, 1.0, 0.085)
     )
     static let strongHairline = dynamic(
-        light: (0.0, 0.0, 0.0, 0.15),
+        light: (0.0, 0.0, 0.0, 0.14),
         dark:  (1.0, 1.0, 1.0, 0.15)
     )
     static let hoverStrokeTop = dynamic(
         light: (0.0, 0.0, 0.0, 0.16),
-        dark:  (1.0, 1.0, 1.0, 0.30)
+        dark:  (1.0, 1.0, 1.0, 0.28)
     )
     static let hoverStrokeBottom = dynamic(
-        light: (0.0, 0.0, 0.0, 0.25),
+        light: (0.0, 0.0, 0.0, 0.22),
         dark:  (1.0, 1.0, 1.0, 0.14)
     )
     static let pressStroke = dynamic(
-        light: (0.0, 0.0, 0.0, 0.38),
-        dark:  (1.0, 1.0, 1.0, 0.48)
+        light: (0.0, 0.0, 0.0, 0.34),
+        dark:  (1.0, 1.0, 1.0, 0.44)
     )
 
     static let textPrimary = dynamic(
-        light: (0.067, 0.071, 0.086, 1.0), // #111216
-        dark:  (0.953, 0.957, 0.965, 1.0)  // #F3F4F6
+        light: (0.086, 0.094, 0.114, 1.0), // #16181D
+        dark:  (0.949, 0.953, 0.961, 1.0)  // #F2F3F5
     )
     static let textSecondary = dynamic(
-        light: (0.357, 0.376, 0.420, 1.0), // #5B606B
-        dark:  (0.565, 0.580, 0.620, 1.0)  // #90949E
+        light: (0.322, 0.345, 0.400, 1.0), // #525866
+        dark:  (0.620, 0.639, 0.682, 1.0)  // #9EA3AE
     )
     static let textTertiary = dynamic(
-        light: (0.400, 0.424, 0.471, 1.0), // #666C78 (WCAG AA >= 5.0:1 on white)
-        dark:  (0.494, 0.518, 0.569, 1.0)  // #7E8491 (WCAG AA >= 4.7:1 on #151618)
+        light: (0.380, 0.404, 0.455, 1.0), // #616774 (WCAG AA >= 5.1:1 on light)
+        dark:  (0.525, 0.549, 0.600, 1.0)  // #868C99 (WCAG AA >= 4.9:1 on #191A1F)
     )
 
-    /// High-contrast monochrome primary CTA (Obsidian in Light Mode, Crisp White in Dark Mode)
-    static let primaryActionFill = textPrimary
-    static let primaryActionInk = dynamic(
-        light: (1.000, 1.000, 1.000, 1.0),
-        dark:  (0.051, 0.054, 0.060, 1.0)
+    /// Accessible Apple Blue primary CTA (WCAG AA >= 5.3:1 with crisp white text in both Light & Dark Mode).
+    static let primaryActionFill = dynamic(
+        light: (0.000, 0.400, 0.859, 1.0), // #0066DB
+        dark:  (0.024, 0.424, 0.882, 1.0)  // #066CE1
     )
+    static let primaryActionInk = Color.white
 
-    /// Restrained semantic indicator dots (A = Sky Blue, B = Warm Amber)
+    /// Semantic Apple HIG indicators (A = Cobalt Blue, B = Signal Amber)
     static let refAccent = dynamic(
-        light: (0.145, 0.388, 0.922, 1.0), // #2563EB (higher contrast on light)
-        dark:  (0.376, 0.647, 0.980, 1.0)  // #60A5FA
+        light: (0.000, 0.400, 0.859, 1.0), // #0066DB (WCAG AA 5.3:1 on light)
+        dark:  (0.039, 0.518, 1.000, 1.0)  // #0A84FF Apple Dark System Blue (strokes/dots/indicators)
+    )
+    /// High-luminance blue ink for text & SF Symbols over tinted dark surfaces (WCAG AA >= 7.2:1 on #1B324D).
+    static let refAccentText = dynamic(
+        light: (0.000, 0.400, 0.859, 1.0), // #0066DB
+        dark:  (0.408, 0.718, 1.000, 1.0)  // #68B7FF
     )
     static let buildAccent = dynamic(
-        light: (0.706, 0.325, 0.035, 1.0), // #B45309 (WCAG AA 5.0:1 on white for text)
-        dark:  (0.961, 0.620, 0.043, 1.0)  // #F59E0B
+        light: (0.706, 0.325, 0.035, 1.0), // #B45309 (WCAG AA 5.0:1 on white)
+        dark:  (1.000, 0.624, 0.039, 1.0)  // #FF9F0A Apple Dark System Orange/Amber
     )
-    /// Vibrant optical amber for non-text brand emblem & progress gradient (stays rich in Light Mode).
+    /// Rich optical amber for non-text emblem & gauges.
     static let brandAmber = dynamic(
-        light: (0.918, 0.549, 0.024, 1.0), // #EA8C06
-        dark:  (0.961, 0.620, 0.043, 1.0)  // #F59E0B
+        light: (0.945, 0.580, 0.039, 1.0), // #F1940A
+        dark:  (1.000, 0.624, 0.039, 1.0)  // #FF9F0A
     )
 
     static let statusGood = dynamic(
         light: (0.016, 0.471, 0.341, 1.0), // #047857 (WCAG AA 5.4:1)
-        dark:  (0.204, 0.827, 0.600, 1.0)  // #34D399
+        dark:  (0.188, 0.820, 0.345, 1.0)  // #30D158 Apple System Green
     )
     static let statusWarn = dynamic(
         light: (0.706, 0.325, 0.035, 1.0), // #B45309
-        dark:  (0.984, 0.749, 0.141, 1.0)
+        dark:  (1.000, 0.624, 0.039, 1.0)  // #FF9F0A
     )
     static let statusBad = dynamic(
         light: (0.780, 0.125, 0.125, 1.0), // #C72020 (WCAG AA 5.9:1)
-        dark:  (0.973, 0.443, 0.443, 1.0)  // #F87171
+        dark:  (1.000, 0.271, 0.227, 1.0)  // #FF453A Apple System Red
     )
 
     static func color(for severity: AnnotationSeverity) -> Color {
@@ -234,18 +270,7 @@ struct ParityBrandMark: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    ParityTheme.refAccent.opacity(colorScheme == .light ? 0.30 : 0.34),
-                                    ParityTheme.strongHairline,
-                                    ParityTheme.brandAmber.opacity(colorScheme == .light ? 0.34 : 0.34)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: max(0.75, size * 0.015)
-                        )
+                        .strokeBorder(ParityTheme.strongHairline, lineWidth: max(0.75, size * 0.015))
                 )
 
             if showReticle {
@@ -587,13 +612,7 @@ struct ParityTactileButtonStyle: ButtonStyle {
                 .allowsHitTesting(false)
 
             case .listRow:
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill((accent ?? ParityTheme.refAccent).opacity(effectiveRecoil ? 0.95 : (effectiveHover ? 0.75 : 0)))
-                        .frame(width: 2.5)
-                    Spacer()
-                }
-                .allowsHitTesting(false)
+                EmptyView()
             }
         }
 

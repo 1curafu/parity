@@ -2,18 +2,14 @@ import AppKit
 import ParityCore
 import SwiftUI
 
-/// Interactive in-app Parity Playbook:
-/// 1. Interactive Tour — 4 hands-on mini studio stages (draggable Split curtain, Heatmap/Auto-Scan toggle,
-///    8× Pixel Loupe + Caliper, live 120Hz Spring Lag simulator) with 1-click "Try in Studio →" triggers.
-/// 2. ΔE Optical Lab — live CIE76 Lab drift simulator backed by real ColorMath.deltaE, visual token/shift diagrams,
-///    and copyable CLI presets.
-/// 3. Command Deck — searchable, filterable keyboard shortcuts & trackpad gesture reference.
+/// Native Apple Tips-style Master-Detail Parity Guide:
+/// Left translucent `.sidebar` topic list + right single focused interactive studio stage
+/// (Split Curtain, Heatmap & Auto-Scan, 8× Loupe & Caliper, 120Hz Motion Sync, ΔE Optical Lab, Shortcuts & CLI).
 struct StudioGuideSheet: View {
     @Bindable var viewModel: ParityViewModel
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var guideTabNS
 
-    @State private var selectedTab: GuideTab
+    @State private var selectedTopic: GuideTopic
     @State private var searchQuery: String = ""
     @State private var selectedCategory: ShortcutCategory = .all
     @State private var cliPreset: CLIPreset = .ciGate
@@ -24,10 +20,23 @@ struct StudioGuideSheet: View {
         case opticalLab = "ΔE Optical Lab"
         case commandDeck = "Command Deck"
         var id: String { rawValue }
+    }
+
+    enum GuideTopic: String, CaseIterable, Identifiable {
+        case splitCurtain = "Split & Auto-Align"
+        case autoScan = "Diff & Auto-Scan"
+        case pixelLoupe = "8× Loupe & Caliper"
+        case motionSync = "120Hz Motion Sync"
+        case opticalLab = "ΔE Optical Lab"
+        case commandDeck = "Shortcuts & CLI"
+        var id: String { rawValue }
 
         var symbol: String {
             switch self {
-            case .tour: "sparkles.rectangle.stack"
+            case .splitCurtain: "rectangle.split.2x1"
+            case .autoScan: "flame"
+            case .pixelLoupe: "magnifyingglass"
+            case .motionSync: "waveform.path.ecg"
             case .opticalLab: "eyedropper.halffull"
             case .commandDeck: "command"
             }
@@ -39,7 +48,7 @@ struct StudioGuideSheet: View {
         case compare = "Compare"
         case inspect = "Inspect"
         case motion = "Motion"
-        case files = "Files & Export"
+        case files = "Files"
         var id: String { rawValue }
     }
 
@@ -66,322 +75,302 @@ struct StudioGuideSheet: View {
 
     init(viewModel: ParityViewModel, initialTab: GuideTab = .tour) {
         self.viewModel = viewModel
-        _selectedTab = State(initialValue: initialTab)
+        switch initialTab {
+        case .tour:
+            _selectedTopic = State(initialValue: .splitCurtain)
+        case .opticalLab:
+            _selectedTopic = State(initialValue: .opticalLab)
+        case .commandDeck:
+            _selectedTopic = State(initialValue: .commandDeck)
+        }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
+        HStack(spacing: 0) {
+            sidebarNavigation
+                .frame(width: 214)
 
-            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+            Rectangle()
+                .fill(ParityTheme.hairline)
+                .frame(width: 0.5)
 
-            ScrollView {
-                Group {
-                    switch selectedTab {
-                    case .tour:
-                        interactiveTourContent
-                    case .opticalLab:
-                        opticalLabContent
-                    case .commandDeck:
-                        commandDeckContent
-                    }
+            VStack(spacing: 0) {
+                detailTopBar
+
+                Rectangle()
+                    .fill(ParityTheme.hairline)
+                    .frame(height: 0.5)
+
+                ScrollView {
+                    detailBody
+                        .padding(24)
                 }
-                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ParityTheme.panelBG)
-
-            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
-
-            footerBar
+            .background(ParityTheme.canvasBG)
         }
-        .frame(width: 760, height: 600)
+        .background(ParityTheme.canvasBG)
+        .frame(width: 780, height: 590)
     }
 
-    // MARK: - Header & Footer
+    // MARK: - Native macOS Sidebar Navigation
 
-    private var headerBar: some View {
-        HStack(spacing: 12) {
+    private var sidebarNavigation: some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 ParityBrandMark(size: 26, aligned: true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Parity Playbook")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(ParityTheme.textPrimary)
-                    Text("Interactive Studio Guide")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(ParityTheme.textSecondary)
-                }
+                Text("Parity Guide")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(ParityTheme.textPrimary)
             }
+            .padding(.horizontal, 14)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
 
-            Spacer()
-
-            HStack(spacing: 2) {
-                ForEach(GuideTab.allCases) { tab in
-                    let active = selectedTab == tab
+            VStack(spacing: 2) {
+                ForEach(GuideTopic.allCases) { topic in
+                    let active = selectedTopic == topic
                     Button {
                         withAnimation(ParityMotion.tab) {
-                            selectedTab = tab
+                            selectedTopic = topic
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 10, weight: active ? .semibold : .regular))
+                        HStack(spacing: 8) {
+                            Image(systemName: topic.symbol)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                .foregroundStyle(active ? ParityTheme.refAccentText : ParityTheme.textSecondary)
+                                .frame(width: 16)
+                            Text(topic.rawValue)
+                                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                            Text(tab.rawValue)
-                                .font(.system(size: 11.5, weight: active ? .medium : .regular))
-                                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                            Spacer()
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background {
-                            if active {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(ParityTheme.activePillBG)
-                                    .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                                    .matchedGeometryEffect(id: "guideTabPill", in: guideTabNS)
-                            }
-                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(active ? ParityTheme.selectionTint : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 6, active: active))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 7, active: active, allowOuterRecoil: false))
                 }
             }
-            .padding(2)
-            .background(ParityTheme.subtleFill)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-            .animation(ParityMotion.tab, value: selectedTab)
+            .padding(.horizontal, 10)
 
             Spacer()
 
+            VStack(spacing: 6) {
+                Button {
+                    viewModel.installCLI()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 10.5))
+                        Text("Install CLI & MCP…")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(ParityTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, allowOuterRecoil: false))
+                .help("Symlink bundled 'parity' CLI + MCP server onto your PATH")
+
+                Button {
+                    viewModel.showGuide = false
+                    viewModel.loadDemoPair()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(ParityTheme.refAccentText)
+                        Text(viewModel.hasAnySource ? "Reload Demo" : "Open Demo")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(ParityTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, accent: ParityTheme.refAccent, allowOuterRecoil: false))
+            }
+            .padding(12)
+        }
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .sidebar, blendingMode: .withinWindow)
+                ParityTheme.panelBG
+            }
+        }
+    }
+
+    private var detailTopBar: some View {
+        HStack {
+            Text(selectedTopic.rawValue)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ParityTheme.textPrimary)
+            Spacer()
             Button {
                 viewModel.showGuide = false
             } label: {
                 Text("Done")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(ParityTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ParityTheme.primaryActionInk)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 5)
+                    .background(ParityTheme.primaryActionFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
-            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 6, scaleAmount: 0.95))
+            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7, allowOuterRecoil: false))
             .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .background(ParityTheme.chromeBG)
-    }
-
-    private var footerBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(ParityTheme.refAccent)
-                    .frame(width: 5.5, height: 5.5)
-                Text("Drop PNG, HTML, or MP4 onto left (A) or right (B) half · Press ⌘/ anytime")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ParityTheme.textSecondary)
-                    .lineLimit(1)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .headerView, blendingMode: .withinWindow)
+                ParityTheme.chromeBG
             }
-
-            Spacer()
-
-            Button {
-                viewModel.installCLI()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10.5))
-                    Text("Install CLI")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(ParityTheme.textPrimary)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(ParityTheme.hoverBG)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-            }
-            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6))
-            .help("Symlink bundled 'parity' CLI + MCP server onto your PATH")
-
-            Button {
-                viewModel.showGuide = false
-                viewModel.loadDemoPair()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                    Text(viewModel.hasAnySource ? "Reload Demo" : "Launch 120Hz Demo")
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(ParityTheme.primaryActionInk)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 6)
-                .background(ParityTheme.primaryActionFill)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 6))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(ParityTheme.chromeBG)
     }
 
-    // MARK: - Tab 1: Interactive Tour (4 Live Hands-On Mini Stages)
-
-    private var interactiveTourContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text("Try each interactive preview directly inside the cards below — or click Launch to jump straight into that tool in the studio.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(ParityTheme.textSecondary)
-                Spacer()
-            }
-
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 12),
-                    GridItem(.flexible(), spacing: 12)
-                ],
-                spacing: 12
+    @ViewBuilder
+    private var detailBody: some View {
+        switch selectedTopic {
+        case .splitCurtain:
+            focusedTipStage(
+                title: "Magnetic Split Curtain & Auto-Align",
+                subtitle: "Drag the optical A ↔ B divider across both layers at 120Hz to expose 1px shifts and color drift. Live shift and ΔE telemetry rides the curtain as you sweep.",
+                actionTitle: "Try Split in Studio",
+                shortcut: "1 · ⇧⌘G",
+                accent: ParityTheme.refAccent
             ) {
-                tourCard(
-                    step: "01",
-                    title: "Split Curtain & Auto-Align",
-                    subtitle: "Drag the A ↔ B curtain above to expose a +6, +4px button shift and color drift.",
-                    accent: ParityTheme.refAccent,
-                    actionTitle: "Try Split",
-                    shortcut: "1"
-                ) {
-                    viewModel.launchGuidedFeature(.splitCurtain)
-                } preview: {
-                    MiniSplitCurtainDemo()
-                }
-
-                tourCard(
-                    step: "02",
-                    title: "CIE Lab Heatmap & Auto-Scan",
-                    subtitle: "Switch layers above to see how Auto-Scan isolates clusters and extracts exact tokens.",
-                    accent: ParityTheme.statusBad,
-                    actionTitle: "Run Auto-Scan",
-                    shortcut: "⇧⌘A"
-                ) {
-                    viewModel.launchGuidedFeature(.autoScan)
-                } preview: {
-                    MiniHeatmapAutoScanDemo()
-                }
-
-                tourCard(
-                    step: "03",
-                    title: "8× Pixel Loupe & Caliper",
-                    subtitle: "Tap pixels above to inspect exact sRGB #HEX, ΔE, and axis-locked spacing calipers.",
-                    accent: ParityTheme.statusGood,
-                    actionTitle: "Enable Loupe",
-                    shortcut: "Z"
-                ) {
-                    viewModel.launchGuidedFeature(.pixelLoupe)
-                } preview: {
-                    MiniLoupeCaliperDemo()
-                }
-
-                tourCard(
-                    step: "04",
-                    title: "120Hz Spring & Peak Sync",
-                    subtitle: "Toggle Sync above to lock a 3-frame delayed spring and watch divergence drop.",
-                    accent: ParityTheme.buildAccent,
-                    actionTitle: "Jump to Peak",
-                    shortcut: "Space"
-                ) {
-                    viewModel.launchGuidedFeature(.motionPeak)
-                } preview: {
-                    MiniSpringMotionDemo()
-                }
+                viewModel.launchGuidedFeature(.splitCurtain)
+            } preview: {
+                MiniSplitCurtainDemo()
             }
+
+        case .autoScan:
+            focusedTipStage(
+                title: "Perceptual Diff Heatmap & Auto-Scan",
+                subtitle: "Switch layers inside the preview to see how CIE Lab ΔE isolates shifted elements, maps 244 Tailwind or CSS variables, and checks WCAG + APCA contrast.",
+                actionTitle: "Run Auto-Scan in Studio",
+                shortcut: "3 · ⇧⌘A",
+                accent: ParityTheme.statusBad
+            ) {
+                viewModel.launchGuidedFeature(.autoScan)
+            } preview: {
+                MiniHeatmapAutoScanDemo()
+            }
+
+        case .pixelLoupe:
+            focusedTipStage(
+                title: "8× Pixel Loupe & Axis-Locked Caliper",
+                subtitle: "Inspect exact sRGB #HEX values and pixel-level ΔE on hover, or hold Shift with the Caliper tool to measure exact spacing gaps in pixels.",
+                actionTitle: "Enable Loupe in Studio",
+                shortcut: "Z · M",
+                accent: ParityTheme.statusGood
+            ) {
+                viewModel.launchGuidedFeature(.pixelLoupe)
+            } preview: {
+                MiniLoupeCaliperDemo()
+            }
+
+        case .motionSync:
+            focusedTipStage(
+                title: "120Hz Spring Lag & Peak Sync",
+                subtitle: "Compare recorded animations or live ScreenCaptureKit buffers frame-by-frame. Auto-Align locks delayed springs and jumps straight to peak overshoot.",
+                actionTitle: "Jump to Peak in Studio",
+                shortcut: "R · Space",
+                accent: ParityTheme.buildAccent
+            ) {
+                viewModel.launchGuidedFeature(.motionPeak)
+            } preview: {
+                MiniSpringMotionDemo()
+            }
+
+        case .opticalLab:
+            opticalLabContent
+
+        case .commandDeck:
+            commandDeckContent
         }
     }
 
-    private func tourCard<Preview: View>(
-        step: String,
+    private func focusedTipStage<Preview: View>(
         title: String,
         subtitle: String,
-        accent: Color,
         actionTitle: String,
         shortcut: String,
+        accent: Color,
         action: @escaping () -> Void,
         @ViewBuilder preview: () -> Preview
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Text(step)
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(accent.opacity(colorScheme == .light ? 0.12 : 0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 19, weight: .semibold))
+                    .tracking(-0.3)
                     .foregroundStyle(ParityTheme.textPrimary)
-                    .lineLimit(1)
 
-                Spacer(minLength: 4)
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             preview()
-                .frame(height: 98)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
                 )
 
-            Text(subtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(ParityTheme.textSecondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
             HStack {
-                KeyCapBadge(label: shortcut)
-                Spacer()
-                Button(action: action) {
-                    HStack(spacing: 4) {
-                        Text(actionTitle)
-                            .font(.system(size: 11, weight: .medium))
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .foregroundStyle(ParityTheme.textPrimary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4.5)
-                    .background(ParityTheme.hoverBG)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
-                    )
+                HStack(spacing: 6) {
+                    Text("Shortcut")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                    KeyCapBadge(label: shortcut)
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: accent, scaleAmount: 0.95))
+
+                Spacer()
+
+                Button(action: action) {
+                    HStack(spacing: 5) {
+                        Text(actionTitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(ParityTheme.refAccentText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6.5)
+                    .background(ParityTheme.refAccent.opacity(colorScheme == .light ? 0.10 : 0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 7, accent: accent, scaleAmount: 0.96, allowOuterRecoil: false))
             }
+            .padding(.top, 4)
         }
-        .padding(11)
-        .background(ParityTheme.elevatedBG)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
-        )
     }
 
     // MARK: - Tab 2: ΔE Optical Lab (Live CIE Lab Simulator + Visual Proofs + CLI)
 
     private var opticalLabContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 18) {
             DeltaEOpticalLabCard(viewModel: viewModel)
 
-            HStack(spacing: 12) {
-                visualProofCard(
+            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+
+            HStack(alignment: .top, spacing: 20) {
+                visualProofSection(
                     title: "Foreground Token Extraction",
                     subtitle: "Parity samples only ΔE-changed pixels — never diluting tokens with card background.",
                     accent: ParityTheme.refAccent
@@ -397,27 +386,28 @@ struct StudioGuideSheet: View {
                             Spacer()
                             colorTokenPill(hex: "#4C647A", color: Color(red: 0.30, green: 0.39, blue: 0.48))
                         }
-                        HStack(spacing: 6) {
+                        HStack(spacing: 4) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 10))
                                 .foregroundStyle(ParityTheme.statusGood)
-                            Text("ΔE-gated tokens")
-                                .font(.system(size: 10.5, weight: .medium))
+                            Text("ΔE-gated")
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(ParityTheme.textPrimary)
-                            Spacer()
+                                .fixedSize()
+                            Spacer(minLength: 4)
                             colorTokenPill(hex: "#38BDF8", color: Color(red: 0.22, green: 0.74, blue: 0.97))
                             Text("→")
-                                .font(.system(size: 9.5))
+                                .font(.system(size: 9))
                                 .foregroundStyle(ParityTheme.textSecondary)
                             colorTokenPill(hex: "#2563EB", color: Color(red: 0.145, green: 0.388, blue: 0.922))
                         }
                     }
-                    .padding(9)
-                    .background(ParityTheme.canvasBG)
+                    .padding(10)
+                    .background(ParityTheme.subtleFill)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
 
-                visualProofCard(
+                visualProofSection(
                     title: "Color-Invariant Edge Shift",
                     subtitle: "Edge-magnitude correlation recovers exact (Δx, Δy) even when a button also changes color.",
                     accent: ParityTheme.buildAccent
@@ -426,17 +416,17 @@ struct StudioGuideSheet: View {
                         ZStack(alignment: .topLeading) {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .strokeBorder(ParityTheme.refAccent, style: StrokeStyle(lineWidth: 1.2, dash: [3, 2]))
-                                .frame(width: 58, height: 24)
+                                .frame(width: 56, height: 24)
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(ParityTheme.buildAccent.opacity(0.22))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                                         .strokeBorder(ParityTheme.buildAccent, lineWidth: 1.2)
                                 )
-                                .frame(width: 58, height: 24)
+                                .frame(width: 56, height: 24)
                                 .offset(x: 8, y: 6)
                         }
-                        .frame(width: 70, height: 34)
+                        .frame(width: 68, height: 34)
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Shift: +6, +4px")
@@ -445,23 +435,26 @@ struct StudioGuideSheet: View {
                             Text("GPU & CPU use identical D65 CIE Lab math.")
                                 .font(.system(size: 10))
                                 .foregroundStyle(ParityTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(9)
-                    .background(ParityTheme.canvasBG)
+                    .padding(10)
+                    .background(ParityTheme.subtleFill)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
             }
 
-            // Interactive CLI Quick-Copy card
-            VStack(alignment: .leading, spacing: 9) {
+            Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
+
+            // Flat hairline Headless CLI Quick-Copy section (zero nested cards)
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "terminal")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(ParityTheme.refAccent)
+                        .foregroundStyle(ParityTheme.refAccentText)
                     Text("Headless CLI")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(ParityTheme.textPrimary)
                         .fixedSize()
 
@@ -476,37 +469,21 @@ struct StudioGuideSheet: View {
                                 }
                             } label: {
                                 Text(preset.rawValue)
-                                    .font(.system(size: 10, weight: active ? .semibold : .regular))
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
                                     .background(active ? ParityTheme.activePillBG : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                             }
-                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4, active: active))
+                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4.5, active: active))
                         }
                     }
                     .padding(2)
                     .background(ParityTheme.subtleFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                    Button {
-                        viewModel.installCLI()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.to.line")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text("Install CLI")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(ParityTheme.hoverBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-                    }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: ParityTheme.buildAccent, scaleAmount: 0.94))
+                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
 
                     Button {
                         NSPasteboard.general.clearContents()
@@ -524,15 +501,15 @@ struct StudioGuideSheet: View {
                                 .font(.system(size: 10.5, weight: .medium))
                         }
                         .foregroundStyle(copiedCLI ? ParityTheme.statusGood : ParityTheme.textPrimary)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(ParityTheme.hoverBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5.5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
                     .buttonStyle(ParityTactileButtonStyle(
                         kind: .surface,
-                        cornerRadius: 5,
+                        cornerRadius: 5.5,
                         accent: copiedCLI ? ParityTheme.statusGood : ParityTheme.refAccent,
                         scaleAmount: 0.94
                     ))
@@ -542,21 +519,16 @@ struct StudioGuideSheet: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(ParityTheme.textPrimary)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ParityTheme.canvasBG)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
-            .padding(13)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
         }
     }
 
-    private func visualProofCard<Content: View>(
+    private func visualProofSection<Content: View>(
         title: String,
         subtitle: String,
         accent: Color,
@@ -566,7 +538,7 @@ struct StudioGuideSheet: View {
             HStack(spacing: 6) {
                 Circle().fill(accent).frame(width: 6, height: 6)
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(ParityTheme.textPrimary)
             }
             Text(subtitle)
@@ -575,25 +547,23 @@ struct StudioGuideSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             content()
         }
-        .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ParityTheme.elevatedBG)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
     }
 
     private func colorTokenPill(hex: String, color: Color) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3.5) {
             Circle()
                 .fill(color)
-                .frame(width: 8, height: 8)
+                .frame(width: 7, height: 7)
                 .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
             Text(hex)
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
                 .foregroundStyle(ParityTheme.textPrimary)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 5.5)
-        .padding(.vertical, 2.5)
+        .fixedSize()
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
         .background(ParityTheme.elevatedBG)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
@@ -662,14 +632,14 @@ struct StudioGuideSheet: View {
     }
 
     private var commandDeckContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Search & Category filter bar
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 14) {
+            // Two clean, non-colliding rows: Search field + full-width single-line Category segmented control
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(ParityTheme.textSecondary)
-                    TextField("Search shortcuts (e.g. loupe, loop, zoom, export)…", text: $searchQuery)
+                    TextField("Search shortcuts…", text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .foregroundStyle(ParityTheme.textPrimary)
@@ -684,11 +654,11 @@ struct StudioGuideSheet: View {
                         .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.90))
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(ParityTheme.elevatedBG)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6.5)
+                .background(ParityTheme.subtleFill)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
 
                 HStack(spacing: 2) {
                     ForEach(ShortcutCategory.allCases) { cat in
@@ -699,20 +669,23 @@ struct StudioGuideSheet: View {
                             }
                         } label: {
                             Text(cat.rawValue)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                .font(.system(size: 11, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .frame(maxWidth: .infinity)
                                 .background(active ? ParityTheme.activePillBG : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                         }
-                        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5, active: active))
+                        .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5.5, active: active))
                     }
                 }
                 .padding(2)
                 .background(ParityTheme.subtleFill)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7.5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             }
 
             if filteredShortcuts.isEmpty {
@@ -725,77 +698,75 @@ struct StudioGuideSheet: View {
                         .foregroundStyle(ParityTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 36)
-                .background(ParityTheme.elevatedBG)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+                .padding(.vertical, 32)
             } else {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10)
-                    ],
-                    spacing: 6
-                ) {
-                    ForEach(filteredShortcuts) { item in
-                        HStack(spacing: 8) {
+                // Single-column native macOS hairline-divided grouped shortcut list (zero card clutter or truncation)
+                VStack(spacing: 0) {
+                    ForEach(Array(filteredShortcuts.enumerated()), id: \.element.id) { idx, item in
+                        HStack(spacing: 12) {
                             Text(item.title)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                                 .foregroundStyle(ParityTheme.textPrimary)
                                 .lineLimit(1)
-                            Spacer(minLength: 6)
+                            Spacer(minLength: 8)
                             KeyCapBadge(label: item.keys)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(ParityTheme.elevatedBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        if idx < filteredShortcuts.count - 1 {
+                            Rectangle()
+                                .fill(ParityTheme.hairline)
+                                .frame(height: 0.5)
+                                .padding(.horizontal, 12)
+                        }
                     }
                 }
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             }
 
-            // Trackpad & Mouse Gestures strip
+            // Flat hairline Trackpad & Mouse Gestures section (zero nested cards)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.point.up.left")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(ParityTheme.refAccent)
+                        .foregroundStyle(ParityTheme.refAccentText)
                     Text("Trackpad & Mouse Gestures")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(ParityTheme.textPrimary)
                 }
 
-                HStack(spacing: 8) {
-                    gestureChip(gesture: "Pinch / ⌥ Scroll", desc: "Cursor Zoom")
-                    gestureChip(gesture: "2× Click", desc: "Toggle 2.5×")
-                    gestureChip(gesture: "⌥ + Drag", desc: "Pan in Split")
-                    gestureChip(gesture: "⇧ + Drag", desc: "Axis-Lock Caliper")
-                    gestureChip(gesture: "Drop L / R", desc: "Load A or B")
+                VStack(spacing: 0) {
+                    gestureRow(gesture: "Pinch / ⌥ Scroll", desc: "Cursor-anchored zoom")
+                    Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
+                    gestureRow(gesture: "Double-Click", desc: "Toggle 2.5× zoom glide")
+                    Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
+                    gestureRow(gesture: "⌥ + Drag", desc: "Pan while in Split mode")
+                    Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
+                    gestureRow(gesture: "⇧ + Drag", desc: "Axis-lock Pixel Caliper")
+                    Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
+                    gestureRow(gesture: "Drop Left / Right", desc: "Load Reference A or Build B")
                 }
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
         }
     }
 
-    private func gestureChip(gesture: String, desc: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(gesture)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(ParityTheme.textPrimary)
+    private func gestureRow(gesture: String, desc: String) -> some View {
+        HStack(spacing: 10) {
             Text(desc)
-                .font(.system(size: 10))
+                .font(.system(size: 11.5))
+                .foregroundStyle(ParityTheme.textPrimary)
+            Spacer()
+            Text(gesture)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(ParityTheme.textSecondary)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ParityTheme.canvasBG)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6.5)
     }
 }
 
@@ -858,7 +829,7 @@ private struct MiniSplitCurtainDemo: View {
                 .background(Color(red: 0.12, green: 0.13, blue: 0.15))
                 .clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.6))
-                .position(x: min(max(cutX, 26), w - 26), y: h * 0.5)
+                .position(x: min(max(cutX, 26), w - 26), y: h * 0.24)
 
                 // Top-right alignment toggle pill
                 VStack {
@@ -1285,14 +1256,13 @@ private struct DeltaEOpticalLabCard: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: "LIVE CIE76 L*a*b* SIMULATOR")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(ParityTheme.refAccent)
-                        .tracking(0.6)
-                    Text("Drag to feel perceptual ΔE vs your studio threshold (\(String(format: "%.1f", threshold)))")
-                        .font(.system(size: 12, weight: .medium))
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("Perceptual CIE Lab ΔE Simulator")
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(ParityTheme.textPrimary)
+                    Text("Drag to compare color drift against your active studio threshold (\(String(format: "%.1f", threshold)))")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
                 }
 
                 Spacer()
@@ -1394,25 +1364,22 @@ private struct DeltaEOpticalLabCard: View {
                 .foregroundStyle(ParityTheme.textSecondary)
             }
 
-            // Slider + Quick Presets
-            HStack(spacing: 10) {
+            // Slider + Clean Single-Line Preset Row (zero mid-label wrapping)
+            VStack(alignment: .leading, spacing: 8) {
                 Slider(value: $drift, in: 0...1)
                     .controlSize(.small)
                     .tint(ParityTheme.refAccent)
 
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     presetPill("Exact", value: 0.0)
-                    presetPill("AA ~1.5", value: 0.016)
-                    presetPill("Gate ~3", value: 0.032)
-                    presetPill("Subtle ~12", value: 0.13)
-                    presetPill("Swap ~64", value: 0.65)
+                    presetPill("AA 1.5", value: 0.016)
+                    presetPill("Gate 3", value: 0.032)
+                    presetPill("Drift 12", value: 0.13)
+                    presetPill("Swap 64", value: 0.65)
+                    Spacer(minLength: 0)
                 }
             }
         }
-        .padding(14)
-        .background(ParityTheme.elevatedBG)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
     }
 
     private func swatchBox(title: String, rgba: RGBAColor) -> some View {
@@ -1431,12 +1398,11 @@ private struct DeltaEOpticalLabCard: View {
                     .foregroundStyle(ParityTheme.textPrimary)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ParityTheme.canvasBG)
+        .background(ParityTheme.subtleFill)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
     }
 
     private func presetPill(_ title: String, value: Double) -> some View {
@@ -1445,14 +1411,16 @@ private struct DeltaEOpticalLabCard: View {
             withAnimation(ParityMotion.micro) { drift = value }
         } label: {
             Text(title)
-                .font(.system(size: 9.5, weight: active ? .semibold : .medium, design: .monospaced))
-                .foregroundStyle(active ? ParityTheme.refAccent : ParityTheme.textSecondary)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 3.5)
-                .background(active ? ParityTheme.refAccent.opacity(0.14) : ParityTheme.hoverBG)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .font(.system(size: 10, weight: active ? .semibold : .medium, design: .monospaced))
+                .foregroundStyle(active ? ParityTheme.refAccentText : ParityTheme.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(active ? ParityTheme.selectionTint : ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
-        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, accent: active ? ParityTheme.refAccent : nil, scaleAmount: 0.94))
+        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5.5, accent: active ? ParityTheme.refAccent : nil, scaleAmount: 0.94))
     }
 
     private func verdictColor(dE: Double, threshold: Double) -> Color {
@@ -1463,10 +1431,10 @@ private struct DeltaEOpticalLabCard: View {
     }
 
     private func verdictLabel(dE: Double, threshold: Double) -> String {
-        if dE < 0.1 { return "IDENTICAL" }
-        if dE < threshold { return "BELOW GATE" }
-        if dE < 15.0 { return "VISIBLE DRIFT" }
-        return "CRITICAL DRIFT"
+        if dE < 0.1 { return "Identical" }
+        if dE < threshold { return "Below gate" }
+        if dE < 15.0 { return "Visible drift" }
+        return "Critical drift"
     }
 }
 

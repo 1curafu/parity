@@ -426,6 +426,7 @@ final class ParityViewModel {
     func updateRenderingCadence() {
         let needs120Hz = (activeCameraGlide != nil)
             || isPlayingTimeline
+            || isRecordingLive
             || (flickerEnabled && hasBothSources)
             || sourceA.kind.isLiveStream
             || sourceB.kind.isLiveStream
@@ -471,7 +472,7 @@ final class ParityViewModel {
             let frameDuration = 1.0 / max(1.0, timeline.fps * playbackSpeed)
             playbackAccumulator += dt
             var steps = 0
-            while playbackAccumulator >= frameDuration && steps < 4 {
+            while playbackAccumulator >= frameDuration && steps < 12 {
                 playbackAccumulator -= frameDuration
                 steps += 1
             }
@@ -1168,12 +1169,12 @@ final class ParityViewModel {
 
         pushLoading(LoadingActivity(
             title: "Preparing Demo Sequence",
-            subtitle: "36 frames · 960×680 · Spring & token diff"
+            subtitle: "72 frames · 960×680 · 120Hz spring & token diff"
         ))
         defer { popLoading() }
 
         let bundle = await Task.detached(priority: .userInitiated) {
-            DemoPairGenerator.generate(width: 960, height: 680, frameCount: 36, fps: 60)
+            DemoPairGenerator.generate(width: 960, height: 680, frameCount: 72, fps: 120)
         }.value
 
         guard genA == loadGenerationA, genB == loadGenerationB else { return }
@@ -1194,14 +1195,14 @@ final class ParityViewModel {
             slot: .reference,
             kind: .demo(name: "Deploy Card Prototype"),
             displayName: "Deploy Card · Proto",
-            subtitle: "Critically damped spring · 960×680",
+            subtitle: "Critically damped 120Hz spring · 960×680",
             pixelSize: finalA.size
         )
         sourceB = SourceDescriptor(
             slot: .build,
             kind: .demo(name: "Deploy Card Build"),
             displayName: "Deploy Card · Live Build",
-            subtitle: "Underdamped +3f lag · 960×680",
+            subtitle: "Underdamped +6f (50ms) lag · 960×680",
             pixelSize: finalB.size
         )
         devicePreset = .desktop1440
@@ -2111,7 +2112,7 @@ final class ParityViewModel {
         }
 
         let now = CFAbsoluteTimeGetCurrent()
-        let minInterval: Double = isRecordingLive ? (1.0 / 30.0) : 0.28
+        let minInterval: Double = isRecordingLive ? (1.0 / 120.0) : 0.28
         let lastTime = (slot == .reference) ? lastLiveCPUExtractA : lastLiveCPUExtractB
         let busy = (slot == .reference) ? isExtractingLiveA : isExtractingLiveB
         guard !busy, now - lastTime >= minInterval else { return }
@@ -2128,10 +2129,10 @@ final class ParityViewModel {
         let wasRecording = isRecordingLive
         let elapsed = now - recordingStartTime
 
-        Task.detached(priority: .utility) {
+        Task.detached(priority: wasRecording ? .userInitiated : .utility) {
             let rawBuf = ScreenCaptureManager.convertToPixelBuffer(box.pixelBuffer)
-            // Bound live-recording RAM (~250 MB vs 6.2 GB for 150 Retina frames) while keeping sharp detail.
-            let cpuBuf = wasRecording ? rawBuf?.downscaled(maxDimension: 1600) : rawBuf
+            // Bound 120Hz live-recording RAM (~380 MB for 240 frames) while preserving crisp UI edge accuracy.
+            let cpuBuf = wasRecording ? rawBuf?.downscaled(maxDimension: 1280) : rawBuf
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if slot == .reference { self.isExtractingLiveA = false } else { self.isExtractingLiveB = false }
@@ -2143,13 +2144,14 @@ final class ParityViewModel {
                 self.cropThumbCache.removeAll()
 
                 if wasRecording && self.isRecordingLive {
-                    if slot == .reference && self.recordedFramesA.count < 150 {
+                    let maxRecordedFrames = 240
+                    if slot == .reference && self.recordedFramesA.count < maxRecordedFrames {
                         self.recordedFramesA.append(CapturedFrame(id: self.recordedFramesA.count, timestampSeconds: elapsed, buffer: cpuBuf))
-                    } else if slot == .build && self.recordedFramesB.count < 150 {
+                    } else if slot == .build && self.recordedFramesB.count < maxRecordedFrames {
                         self.recordedFramesB.append(CapturedFrame(id: self.recordedFramesB.count, timestampSeconds: elapsed, buffer: cpuBuf))
                     }
                     // Auto-stop once buffer cap is reached so the indicator never pulses misleadingly forever.
-                    if self.recordedFramesA.count >= 150 || self.recordedFramesB.count >= 150 {
+                    if self.recordedFramesA.count >= maxRecordedFrames || self.recordedFramesB.count >= maxRecordedFrames {
                         self.toggleLiveRecording()
                     }
                 } else {
@@ -2188,7 +2190,7 @@ final class ParityViewModel {
                     (framesB.last?.timestampSeconds ?? 0) - (framesB.first?.timestampSeconds ?? 0)
                 )
                 let count = max(framesA.count, framesB.count)
-                let actualFPS = (count > 1 && span > 0.05) ? min(60.0, max(5.0, Double(count - 1) / span)) : 30.0
+                let actualFPS = (count > 1 && span > 0.05) ? min(120.0, max(5.0, Double(count - 1) / span)) : 60.0
                 timeline = MotionTimeline(framesA: framesA, framesB: framesB, fps: actualFPS)
                 showMotionBar = true
                 applyCurrentTimelineFrame()
@@ -2655,9 +2657,9 @@ final class ParityViewModel {
 
             if timeline.frameCount > 1 {
                 let total = timeline.frameCount
-                let maxExportFrames = asGIF ? 48 : 120
+                let maxExportFrames = asGIF ? 48 : 240
                 let step = max(1, (total + maxExportFrames - 1) / maxExportFrames)
-                exportFPS = min(asGIF ? 24.0 : 60.0, max(6.0, timeline.fps / Double(step)))
+                exportFPS = min(asGIF ? 24.0 : 120.0, max(6.0, timeline.fps / Double(step)))
                 for idx in stride(from: 0, to: total, by: step) {
                     timeline.seek(to: idx)
                     let pair = timeline.currentPair()
@@ -2669,10 +2671,10 @@ final class ParityViewModel {
                     }
                 }
             } else {
-                // Static pair: render a silky 36-frame A ⇄ B curtain sweep!
+                // Static pair: render a silky A ⇄ B curtain sweep!
                 mode = .split
-                exportFPS = asGIF ? 18.0 : 30.0
-                let sweepFrames = 36
+                exportFPS = asGIF ? 18.0 : 60.0
+                let sweepFrames = asGIF ? 36 : 72
                 for i in 0..<sweepFrames {
                     let phase = Double(i) / Double(sweepFrames)
                     let pos = 0.08 + 0.84 * (0.5 - 0.5 * cos(phase * .pi * 2.0))
@@ -2864,7 +2866,7 @@ final class ParityViewModel {
         stopPlayback()
         captureManager.stopAll()
         let bundle = await Task.detached(priority: .userInitiated) {
-            DemoPairGenerator.generate(width: 960, height: 680, frameCount: 36, fps: 60)
+            DemoPairGenerator.generate(width: 960, height: 680, frameCount: 72, fps: 120)
         }.value
         timeline = MotionTimeline(
             framesA: bundle.referenceFrames,
@@ -2876,8 +2878,8 @@ final class ParityViewModel {
         showMotionBar = true
         let finalA = bundle.referenceFrames.last!.buffer
         let finalB = bundle.buildFrames.last!.buffer
-        sourceA = SourceDescriptor(slot: .reference, kind: .demo(name: "Deploy Card Prototype"), displayName: "Deploy Card · Proto", subtitle: "Critically damped spring · 960×680", pixelSize: finalA.size)
-        sourceB = SourceDescriptor(slot: .build, kind: .demo(name: "Deploy Card Build"), displayName: "Deploy Card · Live Build", subtitle: "Underdamped +3f lag · 960×680", pixelSize: finalB.size)
+        sourceA = SourceDescriptor(slot: .reference, kind: .demo(name: "Deploy Card Prototype"), displayName: "Deploy Card · Proto", subtitle: "Critically damped 120Hz spring · 960×680", pixelSize: finalA.size)
+        sourceB = SourceDescriptor(slot: .build, kind: .demo(name: "Deploy Card Build"), displayName: "Deploy Card · Live Build", subtitle: "Underdamped +6f (50ms) lag · 960×680", pixelSize: finalB.size)
         setStaticBuffer(finalA, for: .reference, reanalyze: false)
         setStaticBuffer(finalB, for: .build, reanalyze: false)
         scheduleTimelineCurveUpdate()

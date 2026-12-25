@@ -13,3 +13,7 @@ dist/
 *.zip
 .env
 .env.*
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/review/
+.impeccable/build/

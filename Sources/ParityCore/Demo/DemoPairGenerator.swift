@@ -29,12 +29,18 @@ public enum DemoPairGenerator {
         framesA.reserveCapacity(safeFrames)
         framesB.reserveCapacity(safeFrames)
 
+        let lagScale = max(1, Int((safeFPS / 60.0).rounded()))
+        let startA = 4 * lagScale
+        let startB = 7 * lagScale
+        let settleMargin = 4 * lagScale
+        let blendFrames = 5 * lagScale
+
         for i in 0..<safeFrames {
             let t = Double(i) / safeFPS
-            let settleEnd = max(0, safeFrames - 4)
-            let settleStart = max(0, settleEnd - 5)
-            let rawA = springCriticallyDamped(time: max(0, Double(i - 4) / safeFPS), stiffness: 210)
-            let rawB = springUnderdamped(time: max(0, Double(i - 7) / safeFPS), stiffness: 240, dampingRatio: 0.56)
+            let settleEnd = max(0, safeFrames - settleMargin)
+            let settleStart = max(0, settleEnd - blendFrames)
+            let rawA = springCriticallyDamped(time: max(0, Double(i - startA) / safeFPS), stiffness: 210)
+            let rawB = springUnderdamped(time: max(0, Double(i - startB) / safeFPS), stiffness: 240, dampingRatio: 0.56)
 
             let progA: Double
             let progB: Double

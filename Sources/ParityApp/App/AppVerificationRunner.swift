@@ -79,7 +79,7 @@ enum AppVerificationRunner {
         // 2b. Floating Async Loading HUD (Dark & Light)
         viewModel.loadingActivity = LoadingActivity(
             title: "Preparing Demo Sequence",
-            subtitle: "36 frames · 960×680 @ 60fps"
+            subtitle: "72 frames · 960×680 @ 120fps"
         )
         viewModel.appearance = .dark
         viewModel.resolvedIsLightMode = false
@@ -117,6 +117,16 @@ enum AppVerificationRunner {
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("03-demo-split-dark.png"))
         print("✓ Captured 03-demo-split-dark.png (match=\(String(format: "%.2f%%", viewModel.globalSummary.matchPercentage)))")
 
+        // 3b. Active 120Hz Motion Playback / Playhead Optical Vernier proof shot
+        viewModel.seekFrame(to: 24)
+        viewModel.isPlayingTimeline = true
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(120))
+        try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("03b-motion-vernier-dark.png"))
+        viewModel.isPlayingTimeline = false
+        viewModel.seekFrame(to: max(0, viewModel.timeline.frameCount - 1))
+        print("✓ Captured 03b-motion-vernier-dark.png")
+
         // 4. Demo Split Curtain (Light Mode)
         viewModel.appearance = .light
         viewModel.resolvedIsLightMode = true
@@ -151,7 +161,7 @@ enum AppVerificationRunner {
         viewModel.inspectorTab = .controls
         viewModel.loupeEnabled = true
         viewModel.autoAlignMotionStart()
-        viewModel.seekFrame(to: 35)
+        viewModel.seekFrame(to: max(0, viewModel.timeline.frameCount - 1))
         viewModel.commitMeasurement(MeasurementItem(startUV: SIMD2<Double>(0.26, 0.45), endUV: SIMD2<Double>(0.74, 0.45), label: "Card inner width"))
         viewModel.toastMessage = nil
         try await Task.sleep(for: .milliseconds(350))
@@ -239,8 +249,8 @@ enum AppVerificationRunner {
         viewModel.showInspector = true
         viewModel.inspectorTab = .issues
         viewModel.setZoom(2.2)
-        viewModel.timeline.loopStart = 5
-        viewModel.timeline.loopEnd = 28
+        viewModel.timeline.loopStart = 10
+        viewModel.timeline.loopEnd = 56
         viewModel.isMeasuring = true
         viewModel.errorMessage = "Sample capture notice — checking top banner stack"
         CATransaction.flush()
@@ -276,14 +286,44 @@ enum AppVerificationRunner {
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("12-stress-hsplit-edge-defect.png"))
         print("✓ Captured 12-stress-hsplit-edge-defect.png")
 
-        // Restore clean demo state before remaining verification steps
+        // 7b5. Stress Test C: Exact 740×680 MacBook 50/50 Split View (Dark Mode) + SourcePickerSheet (Dark & Light)
         viewModel.annotations.removeLast()
         viewModel.transform.splitOrientation = .vertical
         viewModel.transform.splitPosition = 0.5
-        viewModel.timeline.loopStart = nil
-        viewModel.timeline.loopEnd = nil
         viewModel.globalSummary.sizeMismatch = false
         viewModel.globalSummary.sizeB = PixelSize(width: 960, height: 680)
+        viewModel.showInspector = false
+        viewModel.appearance = .dark
+        viewModel.resolvedIsLightMode = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.setContentSize(NSSize(width: 740, height: 680))
+        window.layoutIfNeeded()
+        viewModel.syncRendererUniforms()
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(350))
+        try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("13-stress-splitview-740-dark.png"))
+        print("✓ Captured 13-stress-splitview-740-dark.png")
+
+        try captureSwiftUIView(
+            SourcePickerSheet(viewModel: viewModel, slot: .reference).preferredColorScheme(.dark),
+            size: CGSize(width: 560, height: 480),
+            appearance: NSAppearance(named: .darkAqua),
+            to: outputDir.appendingPathComponent("14-source-picker-dark.png")
+        )
+        try captureSwiftUIView(
+            SourcePickerSheet(viewModel: viewModel, slot: .build).preferredColorScheme(.light),
+            size: CGSize(width: 560, height: 480),
+            appearance: NSAppearance(named: .aqua),
+            to: outputDir.appendingPathComponent("15-source-picker-light.png")
+        )
+        print("✓ Captured 14-source-picker-dark.png & 15-source-picker-light.png")
+
+        // Restore full studio window for remaining verification steps
+        window.setContentSize(NSSize(width: 1360, height: 840))
+        window.layoutIfNeeded()
+        viewModel.showInspector = true
+        viewModel.timeline.loopStart = nil
+        viewModel.timeline.loopEnd = nil
         viewModel.syncRendererUniforms()
 
         // 7c. Verify 120Hz display-synced camera glide (no overshoot, exact rest) & monotonic playback
@@ -300,14 +340,14 @@ enum AppVerificationRunner {
         viewModel.seekFrame(to: 0)
         viewModel.togglePlayback()
         let p0 = CACurrentMediaTime()
-        viewModel.tickDisplaySyncedMotion(at: p0 + 0.05) // 3 frames at 60fps
+        viewModel.tickDisplaySyncedMotion(at: p0 + 0.05) // 6 frames at 120fps
         let advancedFrame = viewModel.timeline.currentFrame
         viewModel.stopPlayback()
-        guard advancedFrame >= 2 && advancedFrame <= 4 else {
-            throw QAError.assertionFailed("Monotonic 60fps playback pacing off: frame=\(advancedFrame) after 50ms")
+        guard advancedFrame >= 5 && advancedFrame <= 7 else {
+            throw QAError.assertionFailed("Monotonic 120fps playback pacing off: frame=\(advancedFrame) after 50ms")
         }
-        viewModel.seekFrame(to: 35)
-        print("✓ Verified 120Hz camera glide (1.0×→\(String(format: "%.2f×", midZoom))→2.50×) & 60fps monotonic playback (+\(advancedFrame)f / 50ms)")
+        viewModel.seekFrame(to: max(0, viewModel.timeline.frameCount - 1))
+        print("✓ Verified 120Hz camera glide (1.0×→\(String(format: "%.2f×", midZoom))→2.50×) & 120fps monotonic playback (+\(advancedFrame)f / 50ms)")
 
         // 8. Export AI Diff Bundle & validate outputs (including caliper measurements)
         let bundleDir = outputDir.appendingPathComponent("exported-bundle", isDirectory: true)
@@ -406,7 +446,7 @@ enum AppVerificationRunner {
                 if let overlayRep = makeBitmapRep(pxW: pxW, pxH: pxH, size: bounds.size) {
                     contentView.cacheDisplay(in: bounds, to: overlayRep)
                     if let overlayCG = overlayRep.cgImage {
-                        let keyRGB: (Int, Int, Int) = viewModel.resolvedIsLightMode ? (242, 243, 246) : (13, 14, 15)
+                        let keyRGB: (Int, Int, Int) = viewModel.resolvedIsLightMode ? (232, 235, 240) : (17, 18, 20)
                         drawTransparentOverlays(
                             from: overlayCG,
                             in: targetRect,

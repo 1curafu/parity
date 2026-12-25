@@ -36,17 +36,28 @@ struct InspectorDrawerView: View {
                 stickyExportFooter
             }
         }
-        .background(ParityTheme.panelBG)
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .sidebar, blendingMode: .withinWindow)
+                ParityTheme.panelBG
+            }
+        }
     }
 
     private var tabHeader: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             tabButton(.issues, label: "Inspect")
-            tabButton(.controls, label: "Tune")
+            tabButton(.controls, label: "Adjust")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(ParityTheme.chromeBG)
+        .padding(2.5)
+        .background(ParityTheme.subtleFill)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
+        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         .animation(ParityMotion.tab, value: viewModel.inspectorTab)
     }
 
@@ -83,30 +94,17 @@ struct InspectorDrawerView: View {
         let matchPct = summary.matchPercentage
         let matchTint = hasPair ? ParityTheme.matchColor(matchPct) : ParityTheme.textTertiary
 
-        VStack(alignment: .leading, spacing: 10) {
+        // Open typographic Parity Match specimen (zero boxed card wrapper or eyebrow kicker)
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("PARITY MATCH")
-                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(ParityTheme.textTertiary)
-                        .tracking(0.6)
-                    Text(hasPair ? String(format: "%.2f%%", matchPct) : "—")
-                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(matchTint)
-                }
+                Text("Parity Match")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(ParityTheme.textSecondary)
                 Spacer()
                 if hasPair {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(String(format: "ΔE %.2f · SSIM %.3f", summary.meanDeltaE, summary.ssim))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textPrimary)
-                        Text(summary.psnr < 99.0
-                             ? String(format: "Max %.1f · PSNR %.1f dB", summary.maxDeltaE, summary.psnr)
-                             : "Exact · PSNR 99.9 dB")
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textTertiary)
-                    }
+                    Text(String(format: "MSSIM %.3f", summary.ssim))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textTertiary)
                 } else {
                     Text("Attach A & B")
                         .font(.system(size: 10.5, weight: .medium))
@@ -114,7 +112,22 @@ struct InspectorDrawerView: View {
                 }
             }
 
-            // Live color-coded parity gauge bar
+            HStack(alignment: .firstTextBaseline) {
+                Text(hasPair ? String(format: "%.1f%%", matchPct) : "—")
+                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(hasPair ? ParityTheme.textPrimary : ParityTheme.textTertiary)
+                Spacer()
+                if hasPair {
+                    Text(summary.psnr < 99.0
+                         ? String(format: "ΔE %.2f · %.1f dB", summary.meanDeltaE, summary.psnr)
+                         : String(format: "ΔE %.2f · Exact", summary.meanDeltaE))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                }
+            }
+
+            // Sleek 3.5pt Apple-style gauge hairline
             GeometryReader { barGeo in
                 ZStack(alignment: .leading) {
                     Capsule()
@@ -127,7 +140,7 @@ struct InspectorDrawerView: View {
                     }
                 }
             }
-            .frame(height: 4.5)
+            .frame(height: 3.5)
 
             if hasPair && (summary.ignoredPixels > 0 || viewModel.ignoreAntialiasing) {
                 HStack(spacing: 6) {
@@ -138,20 +151,12 @@ struct InspectorDrawerView: View {
                         Text("AA filtered")
                     }
                 }
-                .font(.system(size: 9.5, design: .monospaced))
+                .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(ParityTheme.textTertiary)
             }
         }
-        .padding(12)
-        .background(ParityTheme.elevatedBG)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
-        )
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
 
         sectionDivider
 
@@ -313,15 +318,23 @@ struct InspectorDrawerView: View {
                     .foregroundStyle(ParityTheme.textTertiary)
                     .padding(.vertical, 4)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(visibleDefects) { defect in
+                VStack(spacing: 0) {
+                    ForEach(Array(visibleDefects.enumerated()), id: \.element.id) { idx, defect in
                         if let binding = bindingForAnnotation(id: defect.id) {
-                            annotationRow(item: binding)
+                            let expanded = (viewModel.selectedAnnotationID == defect.id) || (viewModel.selectedAnnotationID == nil && idx == 0)
+                            annotationRow(item: binding, isExpanded: expanded)
                                 .transition(.opacity.combined(with: .offset(y: 4)))
+                            if idx < visibleDefects.count - 1 {
+                                Rectangle()
+                                    .fill(ParityTheme.hairline)
+                                    .frame(height: 0.5)
+                                    .padding(.horizontal, 8)
+                            }
                         }
                     }
                 }
                 .animation(ParityMotion.panel, value: visibleDefects.map(\.id))
+                .animation(ParityMotion.panel, value: viewModel.selectedAnnotationID)
             }
         }
         .padding(14)
@@ -535,133 +548,151 @@ struct InspectorDrawerView: View {
         return $viewModel.annotations[idx]
     }
 
-    private func annotationRow(item: Binding<AnnotationItem>) -> some View {
+    private func annotationRow(item: Binding<AnnotationItem>, isExpanded: Bool) -> some View {
         let val = item.wrappedValue
         let isSelected = viewModel.selectedAnnotationID == val.id
         let tint = ParityTheme.color(for: val.severity)
         let badgeFill = ParityTheme.badgeFill(for: val.severity)
-        let cropA = viewModel.alignedCropCGImage(for: val.rect, slot: .reference)
-        let cropB = viewModel.alignedCropCGImage(for: val.rect, slot: .build)
         let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
 
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: isExpanded ? 8 : 4) {
+            // Compact scannable row header (always visible)
+            HStack(spacing: 7) {
                 Text("\(val.index)")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(Color.white)
                     .frame(width: 17, height: 17)
                     .background(badgeFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(Circle())
 
-                TextField("Title", text: item.title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(ParityTheme.textPrimary)
+                if isExpanded {
+                    TextField("Title", text: item.title)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .layoutPriority(1)
+                } else {
+                    Text(val.title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
 
-                Button {
-                    viewModel.copySingleDefectPrompt(val)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 9.5, weight: .medium))
+                if !isExpanded, let m = val.metrics {
+                    Text(String(format: "ΔE %.1f", m.meanDeltaE))
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(ParityTheme.textSecondary)
-                        .frame(width: 20, height: 20)
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.refAccent, scaleAmount: 0.89))
-                .accessibilityLabel("Copy AI fix prompt for defect \(val.index)")
-                .help("Copy targeted AI fix prompt for this defect")
 
-                Button {
-                    viewModel.deleteAnnotation(val.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(ParityTheme.textTertiary)
-                        .frame(width: 18, height: 18)
+                if isExpanded {
+                    Button {
+                        viewModel.copySingleDefectPrompt(val)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, accent: ParityTheme.refAccent, scaleAmount: 0.89))
+                    .accessibilityLabel("Copy AI fix prompt for defect \(val.index)")
+                    .help("Copy targeted AI fix prompt for this defect")
+
+                    Button {
+                        viewModel.deleteAnnotation(val.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, accent: ParityTheme.statusBad, scaleAmount: 0.89))
+                    .accessibilityLabel("Delete defect \(val.index)")
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, accent: ParityTheme.statusBad, scaleAmount: 0.89))
-                .accessibilityLabel("Delete defect \(val.index)")
             }
 
-            if cropA != nil || cropB != nil {
-                HStack(spacing: 4) {
-                    cropThumb(cropA, label: "A", dot: ParityTheme.refAccent)
-                    cropThumb(cropB, label: "B", dot: ParityTheme.buildAccent)
+            // Quiet single-line telemetry summary (always visible, zero border boxes)
+            if let m = val.metrics {
+                let tokenDiffers = (m.tokenNameA != m.tokenNameB) || (ColorMath.deltaE(m.displayColorA, m.displayColorB) >= 1.5)
+                HStack(spacing: 5) {
+                    if tokenDiffers && (m.tokenNameA != nil || m.tokenNameB != nil) {
+                        Text("\(m.tokenNameA ?? m.displayColorA.displayHex) → \(m.tokenNameB ?? m.displayColorB.displayHex)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                            .lineLimit(1)
+                    } else if !isExpanded {
+                        Text(String(format: "%.0f%% match · %@", m.matchPercentage, val.severity.title))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .lineLimit(1)
+                    }
+                    if let shiftBadge = m.compactShiftBadge {
+                        Text("· \(shiftBadge)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(ParityTheme.buildAccent)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .padding(.leading, 24)
             }
 
-            HStack(spacing: 6) {
-                Picker("", selection: item.severity) {
-                    ForEach(AnnotationSeverity.allCases) { sev in
-                        Text(sev.title).tag(sev)
+            // Progressive disclosure: full A/B crops, WCAG/APCA, OCR diff & editable note only when expanded
+            if isExpanded {
+                let cropA = viewModel.alignedCropCGImage(for: val.rect, slot: .reference)
+                let cropB = viewModel.alignedCropCGImage(for: val.rect, slot: .build)
+
+                if cropA != nil || cropB != nil {
+                    HStack(spacing: 6) {
+                        cropThumb(cropA, label: "A", dot: ParityTheme.refAccent)
+                        cropThumb(cropB, label: "B", dot: ParityTheme.buildAccent)
+                    }
+                    .padding(.top, 2)
+                }
+
+                HStack(spacing: 6) {
+                    Picker("", selection: item.severity) {
+                        ForEach(AnnotationSeverity.allCases) { sev in
+                            Text(sev.title).tag(sev)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 86)
+
+                    Spacer(minLength: 4)
+
+                    if let m = val.metrics {
+                        let pr = val.rect.pixelRect(in: contentSize)
+                        Text("\(pr.x),\(pr.y) · \(pr.width)×\(pr.height)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                            .lineLimit(1)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .frame(width: 82)
-
-                Spacer(minLength: 4)
 
                 if let m = val.metrics {
-                    if let shiftBadge = m.compactShiftBadge {
-                        Text(shiftBadge)
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(ParityTheme.buildAccent)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(ParityTheme.buildAccent.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    HStack(spacing: 5) {
+                        swatch(m.displayColorA)
+                        Text("→")
+                            .font(.system(size: 9))
+                            .foregroundStyle(ParityTheme.textTertiary)
+                        swatch(m.displayColorB)
+                        Spacer(minLength: 4)
+                        Text(String(format: "ΔE %.1f · %.0f%%", m.meanDeltaE, m.matchPercentage))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textSecondary)
                     }
-                    Text(String(format: "%.0f%% · ΔE %.1f", m.matchPercentage, m.meanDeltaE))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(ParityTheme.textSecondary)
-                }
-            }
 
-            if let m = val.metrics {
-                let pr = val.rect.pixelRect(in: contentSize)
-                HStack(spacing: 4) {
-                    swatch(m.displayColorA)
-                    Text("→")
-                        .font(.system(size: 9))
-                        .foregroundStyle(ParityTheme.textTertiary)
-                    swatch(m.displayColorB)
-                    Spacer(minLength: 4)
-                    Text("\(pr.x),\(pr.y) · \(pr.width)×\(pr.height)")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(ParityTheme.textTertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-
-                // Semantic design tokens, corner radius diff & WCAG contrast telemetry chips
-                let tokenDiffers = (m.tokenNameA != m.tokenNameB) || (ColorMath.deltaE(m.displayColorA, m.displayColorB) >= 1.5)
-                let hasTokens = (m.tokenNameA != nil || m.tokenNameB != nil) && tokenDiffers
-                let radiusDiff = m.formattedCornerRadiusDiff
-                let showWCAG = m.hasSignificantContrastChange && m.contrastRatioA != nil && m.contrastRatioB != nil
-                if hasTokens || radiusDiff != nil || showWCAG {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if hasTokens {
-                            HStack(spacing: 4) {
-                                Image(systemName: "tag")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(ParityTheme.refAccent)
-                                Text("\(m.tokenNameA ?? m.displayColorA.displayHex) → \(m.tokenNameB ?? m.displayColorB.displayHex)")
-                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(ParityTheme.textPrimary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        HStack(spacing: 5) {
+                    let radiusDiff = m.formattedCornerRadiusDiff
+                    let showWCAG = m.hasSignificantContrastChange && m.contrastRatioA != nil && m.contrastRatioB != nil
+                    if radiusDiff != nil || showWCAG {
+                        HStack(spacing: 6) {
                             if let rDiff = radiusDiff {
                                 Text("R \(rDiff)")
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(ParityTheme.textPrimary)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 2)
-                                    .background(ParityTheme.subtleFill)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.textSecondary)
                             }
                             if showWCAG, let cA = m.contrastRatioA, let cB = m.contrastRatioB {
                                 let wcagFailed = cB < 4.5 && cB < cA
@@ -675,7 +706,7 @@ struct InspectorDrawerView: View {
                                 }()
                                 let wcagTint: Color = wcagFailed
                                     ? ParityTheme.statusBad
-                                    : (apcaFailed ? ParityTheme.statusWarn : (apcaImprovedOrStrong ? ParityTheme.refAccent : ParityTheme.statusWarn))
+                                    : (apcaFailed ? ParityTheme.statusWarn : (apcaImprovedOrStrong ? ParityTheme.refAccentText : ParityTheme.statusWarn))
                                 let apcaSuffix: String = {
                                     guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
                                     return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
@@ -684,51 +715,46 @@ struct InspectorDrawerView: View {
                                     format: "WCAG %.1f→%.1f %@%@",
                                     cA, cB, ColorMath.wcagRating(for: cB), apcaSuffix
                                 ))
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(wcagTint)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 2)
-                                .background(wcagTint.opacity(colorScheme == .light ? 0.10 : 0.14))
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                             }
                         }
                     }
-                }
 
-                if let ocr = m.ocrDiffSummary, !ocr.isEmpty {
-                    HStack(spacing: 5) {
-                        Image(systemName: "text.viewfinder")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(ParityTheme.statusGood)
-                        Text(ocr)
-                            .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textPrimary)
-                            .lineLimit(2)
+                    if let ocr = m.ocrDiffSummary, !ocr.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(ParityTheme.statusGood)
+                            Text(ocr)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ParityTheme.statusGood.opacity(colorScheme == .light ? 0.08 : 0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ParityTheme.statusGood.opacity(colorScheme == .light ? 0.08 : 0.11))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-            }
 
-            TextField("Note for AI agent…", text: item.note, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundStyle(ParityTheme.textSecondary)
-                .lineLimit(1...8)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(ParityTheme.subtleFill)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                TextField("Note for AI agent…", text: item.note, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .lineLimit(1...8)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
-        .modifier(DefectCardInteractiveModifier(tint: tint, isSelected: isSelected) {
+        .padding(.horizontal, 10)
+        .padding(.vertical, isExpanded ? 11 : 9)
+        .modifier(DefectCardInteractiveModifier(tint: tint, isSelected: isSelected || isExpanded) {
             viewModel.focusAnnotation(val)
         })
     }
@@ -780,20 +806,20 @@ struct InspectorDrawerView: View {
                 viewModel.copyAIPromptToClipboard()
             } label: {
                 HStack {
-                    Text("Copy AI Diff Prompt")
-                        .font(.system(size: 12, weight: .medium))
+                    Text("Copy AI Fix Prompt")
+                        .font(.system(size: 12.5, weight: .medium))
                     Spacer()
                     Text("⌘E")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .opacity(0.6)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .opacity(0.8)
                 }
                 .foregroundStyle(ParityTheme.primaryActionInk)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 8.5)
                 .background(ParityTheme.primaryActionFill)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 7))
+            .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 8))
             .disabled(!viewModel.hasAnySource)
             .opacity(viewModel.hasAnySource ? 1 : 0.4)
 
@@ -801,7 +827,7 @@ struct InspectorDrawerView: View {
                 viewModel.exportBundleWithSavePanel()
             } label: {
                 HStack {
-                    Text("Export Bundle + report.html")
+                    Text("Export Standalone Report…")
                         .font(.system(size: 11.5, weight: .medium))
                     Spacer()
                     Text("⇧⌘E")
@@ -810,27 +836,26 @@ struct InspectorDrawerView: View {
                 }
                 .foregroundStyle(ParityTheme.textPrimary)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(ParityTheme.hoverBG)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.vertical, 7.5)
+                .background(ParityTheme.subtleFill)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(ParityTheme.hairline, lineWidth: 0.5)
                 )
             }
-            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, scaleAmount: 0.975))
+            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 8, scaleAmount: 0.975))
             .disabled(!viewModel.hasAnySource)
             .opacity(viewModel.hasAnySource ? 1 : 0.4)
         }
-        .padding(12)
-        .background(ParityTheme.chromeBG)
+        .padding(14)
     }
 
-    // MARK: - Tune Tab
+    // MARK: - Tune Tab (Flat Hairline Sections on Native .sidebar Vibrancy)
 
     @ViewBuilder
     private var tuneContent: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 sectionTitle(viewModel.flickerEnabled ? "Flicker Comparison" : "Comparison · \(viewModel.mode.title)")
 
@@ -896,10 +921,9 @@ struct InspectorDrawerView: View {
                     .toggleStyle(.switch)
                     .controlSize(.mini)
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+            .padding(14)
+
+            sectionDivider
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
@@ -919,7 +943,7 @@ struct InspectorDrawerView: View {
                         .foregroundStyle(ParityTheme.textPrimary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(ParityTheme.hoverBG)
+                        .background(ParityTheme.subtleFill)
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
@@ -960,10 +984,9 @@ struct InspectorDrawerView: View {
                     defaultValue: 1.0
                 )
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+            .padding(14)
+
+            sectionDivider
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -1018,10 +1041,9 @@ struct InspectorDrawerView: View {
                         .foregroundStyle(ParityTheme.textSecondary)
                 }
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+            .padding(14)
+
+            sectionDivider
 
             VStack(alignment: .leading, spacing: 11) {
                 sectionTitle("Canvas & Accessibility")
@@ -1079,10 +1101,9 @@ struct InspectorDrawerView: View {
                     .frame(width: 158)
                 }
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+            .padding(14)
+
+            sectionDivider
 
             VStack(alignment: .leading, spacing: 10) {
                 sectionTitle("Workspace & Theme")
@@ -1135,20 +1156,15 @@ struct InspectorDrawerView: View {
                         Divider()
                         Button("Load JSON / CSS Tokens…") { viewModel.loadTokenMapWithPanel() }
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(viewModel.tokenMapName ?? "Off")
-                                .font(.system(size: 10.5, weight: viewModel.tokenMap != nil ? .medium : .regular))
-                                .foregroundStyle(viewModel.tokenMap != nil ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                                .lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(ParityTheme.textTertiary)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(ParityTheme.subtleFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                        Text(viewModel.tokenMapName ?? "Off")
+                            .font(.system(size: 10.5, weight: viewModel.tokenMap != nil ? .medium : .regular))
+                            .foregroundStyle(viewModel.tokenMap != nil ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -1185,12 +1201,8 @@ struct InspectorDrawerView: View {
                     .toggleStyle(.switch)
                     .controlSize(.mini)
             }
-            .padding(12)
-            .background(ParityTheme.elevatedBG)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ParityTheme.hairline, lineWidth: 0.6))
+            .padding(14)
         }
-        .padding(12)
     }
 
     // MARK: - Helpers
@@ -1305,49 +1317,21 @@ private struct DefectCardInteractiveModifier: ViewModifier {
     let tint: Color
     let isSelected: Bool
     let onSelect: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var tapFlash = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         content
             .background(
-                shape
-                    .fill(
-                        isSelected
-                            ? ParityTheme.elevatedBG
-                            : ParityTheme.elevatedBG.opacity(
-                                isHovered
-                                    ? (colorScheme == .light ? 0.88 : 0.72)
-                                    : (colorScheme == .light ? 0.65 : 0.48)
-                            )
-                    )
-                    .shadow(
-                        color: (isSelected || isHovered)
-                            ? .black.opacity(colorScheme == .light ? (isSelected ? 0.07 : 0.04) : (isSelected ? 0.30 : 0.18))
-                            : .clear,
-                        radius: isSelected ? 8 : 5,
-                        y: 2
-                    )
-            )
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(tint.opacity(tapFlash ? 1.0 : (isSelected ? 0.95 : (isHovered ? 0.78 : 0.45))))
-                    .frame(width: 2.5)
-            }
-            .clipShape(shape)
-            .overlay(
-                shape.strokeBorder(
-                    tapFlash
-                        ? tint.opacity(0.88)
-                        : (isSelected
-                            ? tint.opacity(0.58)
-                            : (isHovered ? tint.opacity(0.38) : ParityTheme.hairline)),
-                    lineWidth: tapFlash ? 1.25 : (isSelected ? 0.95 : (isHovered ? 0.85 : 0.6))
+                shape.fill(
+                    isSelected
+                        ? ParityTheme.selectionTint
+                        : (isHovered ? ParityTheme.hoverBG : Color.clear)
                 )
             )
-            .scaleEffect(tapFlash && !ParityMotion.reduceMotion ? 0.988 : 1.0)
+            .clipShape(shape)
+            .scaleEffect(tapFlash && !ParityMotion.reduceMotion ? 0.992 : 1.0)
             .animation(ParityMotion.press, value: tapFlash)
             .animation(ParityMotion.hover, value: isHovered)
             .animation(ParityMotion.micro, value: isSelected)

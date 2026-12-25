@@ -42,13 +42,16 @@ struct PixelLoupeHUD: View {
         }
         .padding(8)
         .frame(width: hudWidth)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(ParityTheme.elevatedBG)
-                .shadow(color: .black.opacity(colorScheme == .light ? 0.14 : 0.52), radius: 12, y: 4)
-        )
+        .background {
+            ZStack {
+                ParityMaterialBackdrop(material: .hudWindow, blendingMode: .withinWindow)
+                ParityTheme.hudGlassBG
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .shadow(color: .black.opacity(colorScheme == .light ? 0.12 : 0.50), radius: colorScheme == .light ? 7 : 12, y: colorScheme == .light ? 2 : 4)
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.75)
         )
         .position(clampedPosition)
@@ -56,15 +59,17 @@ struct PixelLoupeHUD: View {
     }
 
     private var clampedPosition: CGPoint {
+        let bottomClearance: CGFloat = 72
+        let safeMaxY = max(hudHeight * 0.5 + 10, viewportSize.height - bottomClearance - hudHeight * 0.5)
         let offsetX: CGFloat = (cursorPoint.x + hudWidth + 24 > viewportSize.width)
             ? -(hudWidth * 0.5 + 18)
             : (hudWidth * 0.5 + 18)
-        let offsetY: CGFloat = (cursorPoint.y + hudHeight + 22 > viewportSize.height)
-            ? -(hudHeight * 0.5 + 14)
+        let offsetY: CGFloat = (cursorPoint.y + hudHeight + 22 > viewportSize.height - bottomClearance)
+            ? -(hudHeight * 0.5 + 18)
             : (hudHeight * 0.5 + 14)
 
         let x = min(max(cursorPoint.x + offsetX, hudWidth * 0.5 + 10), max(hudWidth * 0.5 + 10, viewportSize.width - hudWidth * 0.5 - 10))
-        let y = min(max(cursorPoint.y + offsetY, hudHeight * 0.5 + 10), max(hudHeight * 0.5 + 10, viewportSize.height - hudHeight * 0.5 - 10))
+        let y = min(max(cursorPoint.y + offsetY, hudHeight * 0.5 + 10), safeMaxY)
         return CGPoint(x: x, y: y)
     }
 

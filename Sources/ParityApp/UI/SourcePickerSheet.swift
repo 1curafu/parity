@@ -95,7 +95,12 @@ struct SourcePickerSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(ParityTheme.chromeBG)
+            .background {
+                ZStack {
+                    ParityMaterialBackdrop(material: .headerView, blendingMode: .withinWindow)
+                    ParityTheme.chromeBG
+                }
+            }
 
             Rectangle().fill(ParityTheme.hairline).frame(height: 0.5)
 
@@ -139,6 +144,7 @@ struct SourcePickerSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ParityTheme.panelBG)
         }
+        .background(ParityTheme.canvasBG)
         .frame(width: 580, height: 500)
         .onAppear {
             viewModel.pickerErrorMessage = nil

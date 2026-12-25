@@ -1,88 +1,87 @@
 import ParityCore
 import SwiftUI
 
-/// Precision optical studio landing stage — restrained calibration micro-grid,
-/// interactive Reference A ⇄ Build B drop bays with matching picker tabs, and zero AI-slop clutter.
+/// Cupertino Pro-Video Darkroom welcome stage — calm calibrated neutral surface,
+/// unified optical split-drop bay (Reference A | Build B), single Apple Blue primary CTA,
+/// and zero AI-slop dot grids, marketing pills, or boxed bento cards.
 struct WelcomeOverlayView: View {
     @Bindable var viewModel: ParityViewModel
     @Environment(\.colorScheme) private var colorScheme
-    @State private var hoverBayA = false
-    @State private var hoverBayB = false
-    @State private var tappedBay: SourceSlot? = nil
+    @State private var hoverA = false
+    @State private var hoverB = false
 
     var body: some View {
         ZStack {
-            studioOpticalBackdrop
+            ParityTheme.canvasBG
 
             VStack(spacing: 24) {
-                VStack(spacing: 13) {
-                    ParityBrandMark(size: 54, aligned: true, showReticle: true)
+                VStack(spacing: 14) {
+                    ParityBrandMark(size: 56, aligned: true, showReticle: false)
 
                     VStack(spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text("Parity")
-                                .font(.system(size: 27, weight: .semibold))
-                                .tracking(-0.5)
-                                .foregroundStyle(ParityTheme.textPrimary)
+                        Text("Compare Reference to Build")
+                            .font(.system(size: 23, weight: .semibold))
+                            .tracking(-0.45)
+                            .foregroundStyle(ParityTheme.textPrimary)
 
-                            Text("120Hz · CIE Lab")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(ParityTheme.textSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(ParityTheme.elevatedBG)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.5))
-                        }
-
-                        Text("Spot 1px visual drift & spring lag. Export AI-ready fixes.")
+                        Text("Drop a Figma link, screenshot, HTML file, or iOS Simulator window onto either side.")
                             .font(.system(size: 13))
                             .foregroundStyle(ParityTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 440)
                     }
                 }
 
-                // Equal-height interactive Reference A ⇄ Build B Drop Bays
-                HStack(spacing: 12) {
-                    dropBayCard(
+                // Unified Optical Split-Drop Stage (one architectural surface divided by a single 0.5pt hairline)
+                HStack(spacing: 0) {
+                    splitDropHalf(
                         slot: .reference,
-                        defaultTab: 2, // Opens straight to File tab!
-                        badge: "A",
-                        title: "Reference Design",
-                        subtitle: "Figma URL, PNG, HTML, or MP4/GIF",
-                        symbol: "photo.on.rectangle.angled",
-                        accent: ParityTheme.refAccent,
-                        primaryLabel: "Choose File (⌘O)",
+                        defaultTab: 2,
+                        label: "Reference A",
+                        title: "Choose Design…",
+                        subtitle: "Figma frame, PNG, HTML, or MP4",
+                        shortcut: "⌘O",
                         pasteShortcut: "⌘V",
-                        isHovered: $hoverBayA
+                        accent: ParityTheme.refAccent,
+                        isHovered: $hoverA
                     )
 
-                    ZStack {
-                        Circle()
-                            .fill(ParityTheme.elevatedBG)
-                            .frame(width: 28, height: 28)
-                            .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6))
-                        Text("VS")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textSecondary)
-                    }
+                    Rectangle()
+                        .fill(ParityTheme.hairline)
+                        .frame(width: 0.5)
 
-                    dropBayCard(
+                    splitDropHalf(
                         slot: .build,
-                        defaultTab: 0, // Opens straight to Live Window tab!
-                        badge: "B",
-                        title: "Live Build",
-                        subtitle: "Simulator, localhost, or app window",
-                        symbol: "macwindow.badge.plus",
-                        accent: ParityTheme.buildAccent,
-                        primaryLabel: "Connect Window (⇧⌘O)",
+                        defaultTab: 0,
+                        label: "Build B",
+                        title: "Connect Build…",
+                        subtitle: "Live window, iOS Simulator, or URL",
+                        shortcut: "⇧⌘O",
                         pasteShortcut: "⇧⌘V",
-                        isHovered: $hoverBayB
+                        accent: ParityTheme.buildAccent,
+                        isHovered: $hoverB
                     )
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 604)
+                .frame(maxWidth: 580)
+                .background {
+                    ZStack {
+                        ParityMaterialBackdrop(material: .sidebar, blendingMode: .withinWindow)
+                        ParityTheme.panelBG
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
+                )
+                .shadow(
+                    color: .black.opacity(colorScheme == .light ? 0.08 : 0.36),
+                    radius: 18,
+                    y: 6
+                )
 
-                // Primary hero actions
+                // Single unmistakable Apple Blue primary CTA + quiet secondary document button
                 HStack(spacing: 10) {
                     Button {
                         viewModel.loadDemoPair()
@@ -90,65 +89,43 @@ struct WelcomeOverlayView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 9.5, weight: .bold))
-                            Text("Launch Interactive Demo")
-                                .font(.system(size: 12.5, weight: .medium))
+                            Text("Open Interactive Demo")
+                                .font(.system(size: 13, weight: .medium))
                         }
                         .foregroundStyle(ParityTheme.primaryActionInk)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 9.5)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(ParityTheme.primaryActionFill)
-                                .shadow(color: .black.opacity(colorScheme == .light ? 0.12 : 0.32), radius: 8, y: 2)
+                                .shadow(color: .black.opacity(colorScheme == .light ? 0.14 : 0.36), radius: 4, y: 1.5)
                         )
                     }
                     .buttonStyle(ParityTactileButtonStyle(kind: .primary, cornerRadius: 8))
 
                     Button {
-                        viewModel.showGuide = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "book.pages")
-                                .font(.system(size: 11))
-                            Text("Playbook")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("⌘/")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(ParityTheme.textSecondary)
-                        }
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(ParityTheme.elevatedBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6)
-                        )
-                    }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 8))
-
-                    Button {
                         viewModel.openSessionWithPanel()
                     } label: {
                         Text("Open Session…")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(ParityTheme.textSecondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(ParityTheme.textPrimary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9.5)
+                            .background(ParityTheme.subtleFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(ParityTheme.hairline, lineWidth: 0.6)
+                            )
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 8, scaleAmount: 0.968))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 8))
                 }
 
-                Text("Drag & drop PNG, HTML, URL, or MP4 onto left (A) or right (B) half anytime")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ParityTheme.textTertiary)
-
-                // Recent .parity sessions quick strip (shown only when user has saved sessions)
+                // Recent .parity sessions strip (only when present)
                 if !viewModel.recentSessionPaths.isEmpty {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text("Recent:")
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(ParityTheme.textTertiary)
                         ForEach(viewModel.recentSessionPaths.prefix(3), id: \.self) { path in
                             let url = URL(fileURLWithPath: path)
@@ -156,14 +133,12 @@ struct WelcomeOverlayView: View {
                                 viewModel.openSession(from: url)
                             } label: {
                                 Text(url.lastPathComponent)
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(ParityTheme.textSecondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(ParityTheme.subtleFill)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                             }
-                            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, scaleAmount: 0.95))
+                            .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, scaleAmount: 0.96, allowOuterRecoil: false))
                         }
                     }
                 }
@@ -173,137 +148,67 @@ struct WelcomeOverlayView: View {
         .contentShape(Rectangle())
     }
 
-    private var studioOpticalBackdrop: some View {
-        // Pure precision architectural calibration micro-dot matrix (zero fuzzy radial AI blobs)
-        Canvas { ctx, size in
-            let step: CGFloat = 28
-            let dotColor = colorScheme == .light
-                ? Color.black.opacity(0.055)
-                : Color.white.opacity(0.05)
-            let cx = size.width * 0.5
-            let cy = size.height * 0.5
-            let maxR = hypot(cx, cy)
-
-            var y: CGFloat = step * 0.5
-            while y < size.height {
-                var x: CGFloat = step * 0.5
-                while x < size.width {
-                    let dist = hypot(x - cx, y - cy) / max(1, maxR)
-                    let fade = max(0, 1.0 - dist * 1.15)
-                    if fade > 0.05 {
-                        let rect = CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5)
-                        ctx.fill(Path(ellipseIn: rect), with: .color(dotColor.opacity(fade)))
-                    }
-                    x += step
-                }
-                y += step
-            }
-        }
-        .allowsHitTesting(false)
-    }
-
-    private func dropBayCard(
+    private func splitDropHalf(
         slot: SourceSlot,
         defaultTab: Int,
-        badge: String,
+        label: String,
         title: String,
         subtitle: String,
-        symbol: String,
-        accent: Color,
-        primaryLabel: String,
+        shortcut: String,
         pasteShortcut: String,
+        accent: Color,
         isHovered: Binding<Bool>
     ) -> some View {
         let hovered = isHovered.wrappedValue
-        let isTapped = tappedBay == slot
-        return VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 8) {
-                Text(badge)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .frame(width: 20, height: 20)
-                    .background(accent.opacity(colorScheme == .light ? 0.12 : 0.16))
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(ParityTheme.textPrimary)
-
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(slot == .reference ? ParityTheme.refAccentText : accent)
                 Spacer()
-
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(hovered ? accent : ParityTheme.textTertiary)
+                Text(shortcut)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(ParityTheme.textTertiary)
             }
 
-            Text(subtitle)
-                .font(.system(size: 11.5))
-                .foregroundStyle(ParityTheme.textSecondary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(ParityTheme.textPrimary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ParityTheme.textSecondary)
+                    .lineLimit(1)
+            }
 
-            HStack(spacing: 6) {
-                Button {
-                    viewModel.openPicker(for: slot, tab: defaultTab)
-                } label: {
-                    Text(primaryLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(ParityTheme.hoverBG)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-                }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: accent, scaleAmount: 0.955))
-
+            HStack(spacing: 8) {
                 Button {
                     viewModel.pasteFromClipboard(to: slot)
                 } label: {
                     Text("Paste \(pasteShortcut)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(ParityTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 6, accent: accent, scaleAmount: 0.955))
+                .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 5, accent: accent, scaleAmount: 0.95, allowOuterRecoil: false))
+                Spacer()
             }
+            .padding(.top, 2)
         }
-        .padding(15)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(ParityTheme.elevatedBG)
-                .shadow(
-                    color: .black.opacity(colorScheme == .light ? (hovered ? 0.10 : 0.05) : (hovered ? 0.42 : 0.26)),
-                    radius: hovered ? 14 : 8,
-                    y: hovered ? 5 : 2
-                )
-        )
-        .overlay(alignment: .top) {
-            Capsule()
-                .fill(accent.opacity(isTapped ? 1.0 : (hovered ? 0.85 : 0.42)))
-                .frame(width: hovered ? 68 : 48, height: 2)
-                .padding(.top, 1)
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(
-                    isTapped ? accent.opacity(0.85) : (hovered ? accent.opacity(0.50) : ParityTheme.strongHairline),
-                    lineWidth: isTapped ? 1.25 : (hovered ? 1.0 : 0.6)
-                )
-        )
-        .scaleEffect(isTapped && !ParityMotion.reduceMotion ? 0.986 : 1.0)
-        .offset(y: isTapped && !ParityMotion.reduceMotion ? 1.0 : (hovered && !ParityMotion.reduceMotion ? -1.5 : 0))
-        .animation(ParityMotion.press, value: isTapped)
+        .background(hovered ? accent.opacity(colorScheme == .light ? 0.06 : 0.09) : Color.clear)
+        .contentShape(Rectangle())
         .animation(ParityMotion.hover, value: hovered)
         .onHover { isHovered.wrappedValue = $0 }
         .onTapGesture {
             ParityHaptics.tap()
-            tappedBay = slot
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(120))
-                if tappedBay == slot { tappedBay = nil }
-            }
             viewModel.openPicker(for: slot, tab: defaultTab)
         }
     }
