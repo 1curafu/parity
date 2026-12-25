@@ -12,10 +12,12 @@ struct PixelLoupeHUD: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let hudWidth: CGFloat = 232
-    private let hudHeight: CGFloat = 152
+    private var hudHeight: CGFloat { isEngineerMode ? 152 : 132 }
 
     var body: some View {
-        let isDiff = thresholdDeltaE <= 0 ? (sample.deltaE > 1e-4) : (sample.deltaE >= thresholdDeltaE)
+        let isDiff = isEngineerMode
+            ? (thresholdDeltaE <= 0 ? (sample.deltaE > 1e-4) : (sample.deltaE >= thresholdDeltaE))
+            : HumanTelemetryFormatter.loupeIsDifferent(deltaE: sample.deltaE, thresholdDeltaE: thresholdDeltaE)
 
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {

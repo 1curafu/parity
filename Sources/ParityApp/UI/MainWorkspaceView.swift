@@ -13,7 +13,7 @@ struct MainWorkspaceView: View {
     @State private var isHoveringResize = false
 
     private var showsMotionBar: Bool {
-        viewModel.showMotionBar || viewModel.timeline.hasFrames || viewModel.isRecordingLive
+        viewModel.showMotionBar || viewModel.isRecordingLive
     }
 
     var body: some View {
@@ -126,72 +126,67 @@ struct MainWorkspaceView: View {
     // MARK: - Native 48pt Unified macOS Toolbar (Strictly 3 Calm Zones)
 
     private var topHeaderBar: some View {
-        HStack(spacing: 6) {
-            Spacer().frame(width: 68)
+        GeometryReader { geo in
+            let compact = geo.size.width < 920
+            let showModeLabel = geo.size.width >= 1060
 
-            // Zone 1: Single unified frosted A ⇄ B Source Pill
-            unifiedSourcePill
-                .layoutPriority(-1)
+            HStack(spacing: compact ? 4 : 6) {
+                Spacer().frame(width: 68)
 
-            Spacer(minLength: 4)
+                // Zone 1: Single unified frosted A ⇄ B Source Pill
+                unifiedSourcePill(compact: compact)
 
-            // Zone 2: Native macOS Segmented Mode Switcher (pure SF Pro, zero icon clutter)
-            modeSegmentedControl
+                Spacer(minLength: 4)
+
+                // Zone 2: Native macOS Segmented Mode Switcher (pure SF Pro, zero icon clutter)
+                modeSegmentedControl(compact: compact)
+                    .fixedSize()
+
+                Spacer(minLength: 4)
+
+                // Zone 3: Calm right cluster (Match Pill · Export · </> Mode · Guide/Theme · Inspector)
+                HStack(spacing: compact ? 3 : 4) {
+                    if viewModel.hasBothSources {
+                        matchIndicator
+                    }
+
+                    exportSplitPill
+
+                    workspaceModeToggleButton(showLabel: showModeLabel)
+
+                    toolbarIcon(
+                        "questionmark.circle",
+                        active: viewModel.showGuide,
+                        accessibility: "Open Parity Guide",
+                        help: "Parity Guide & Shortcuts (⌘/)"
+                    ) {
+                        viewModel.showGuide.toggle()
+                    }
+
+                    toolbarIcon(
+                        colorScheme == .light ? "sun.max" : "moon",
+                        active: false,
+                        accessibility: "Toggle Light or Dark Mode",
+                        help: "Toggle Light / Dark Mode (⇧⌘L)"
+                    ) {
+                        viewModel.toggleLightDarkMode()
+                    }
+
+                    toolbarIcon(
+                        "sidebar.right",
+                        active: viewModel.showInspector,
+                        badgeCount: viewModel.annotations.count,
+                        accessibility: "Toggle Inspector Sidebar",
+                        help: "Toggle Inspector (⌥⌘I)"
+                    ) {
+                        viewModel.showInspector.toggle()
+                    }
+                }
                 .fixedSize()
-
-            Spacer(minLength: 4)
-
-            // Zone 3: Calm right cluster (Match Pill · Export · </> Mode · Guide/Theme · Inspector)
-            HStack(spacing: 4) {
-                if viewModel.hasBothSources {
-                    matchIndicator
-                }
-
-                exportSplitPill
-
-                toolbarIcon(
-                    "chevron.left.forwardslash.chevron.right",
-                    active: viewModel.isEngineerMode,
-                    activeTint: ParityTheme.refAccentText,
-                    accessibility: viewModel.isEngineerMode ? "Switch to Visual Mode" : "Switch to Engineer Mode",
-                    help: viewModel.isEngineerMode
-                        ? "Engineer Mode active · Click or press ⌥⌘E for Visual Mode"
-                        : "Visual Mode active · Click or press ⌥⌘E for Engineer Mode (ΔE, Tokens, AI Prompts)"
-                ) {
-                    viewModel.toggleWorkspaceMode()
-                }
-
-                toolbarIcon(
-                    "questionmark.circle",
-                    active: viewModel.showGuide,
-                    accessibility: "Open Parity Guide",
-                    help: "Parity Guide & Shortcuts (⌘/)"
-                ) {
-                    viewModel.showGuide.toggle()
-                }
-
-                toolbarIcon(
-                    colorScheme == .light ? "sun.max" : "moon",
-                    active: false,
-                    accessibility: "Toggle Light or Dark Mode",
-                    help: "Toggle Light / Dark Mode (⇧⌘L)"
-                ) {
-                    viewModel.toggleLightDarkMode()
-                }
-
-                toolbarIcon(
-                    "sidebar.right",
-                    active: viewModel.showInspector,
-                    badgeCount: viewModel.annotations.count,
-                    accessibility: "Toggle Inspector Sidebar",
-                    help: "Toggle Inspector (⌥⌘I)"
-                ) {
-                    viewModel.showInspector.toggle()
-                }
             }
-            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(width: geo.size.width, height: 48)
         }
-        .padding(.horizontal, 10)
         .frame(height: 48)
         .background {
             ZStack {
@@ -201,9 +196,50 @@ struct MainWorkspaceView: View {
         }
     }
 
-    private var unifiedSourcePill: some View {
-        HStack(spacing: 2) {
-            sourceSegment(viewModel.sourceA, dot: ParityTheme.refAccent)
+    private func workspaceModeToggleButton(showLabel: Bool) -> some View {
+        let active = viewModel.isEngineerMode
+        return Button {
+            viewModel.toggleWorkspaceMode()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 11, weight: .medium))
+                if showLabel {
+                    Text("Engineer")
+                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                }
+            }
+            .foregroundStyle(active ? ParityTheme.refAccentText : ParityTheme.textSecondary)
+            .padding(.horizontal, showLabel ? 7.5 : 0)
+            .frame(minWidth: 26, minHeight: 26)
+            .background(active ? ParityTheme.activePillBG : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        active ? ParityTheme.refAccentText.opacity(0.32) : Color.clear,
+                        lineWidth: 0.6
+                    )
+            )
+            .shadow(color: active && colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 2, y: 1)
+            .animation(ParityMotion.micro, value: active)
+        }
+        .buttonStyle(ParityTactileButtonStyle(
+            kind: .ghost,
+            cornerRadius: 6,
+            accent: ParityTheme.refAccentText,
+            scaleAmount: 0.92,
+            active: active
+        ))
+        .accessibilityLabel(active ? "Switch to Visual Mode" : "Switch to Engineer Mode")
+        .help(active
+            ? "Engineer Mode active · Click or press ⌥⌘E for Visual Mode"
+            : "Visual Mode active · Click or press ⌥⌘E for Engineer Mode (ΔE, Tokens, AI Prompts)")
+    }
+
+    private func unifiedSourcePill(compact: Bool) -> some View {
+        HStack(spacing: compact ? 1 : 2) {
+            sourceSegment(viewModel.sourceA, dot: ParityTheme.refAccent, compact: compact)
 
             Button {
                 viewModel.swapSources()
@@ -211,18 +247,18 @@ struct MainWorkspaceView: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(ParityTheme.textTertiary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: compact ? 19 : 22, height: 22)
                     .contentShape(Circle())
             }
             .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 11, scaleAmount: 0.90, isCapsule: true, allowOuterRecoil: false))
             .disabled(!viewModel.hasAnySource)
             .opacity(viewModel.hasAnySource ? 1 : 0.35)
-            .accessibilityLabel("Swap Reference A and Build B")
+            .accessibilityLabel(viewModel.isEngineerMode ? "Swap Reference A and Build B" : "Swap Original A and Updated B")
             .help("Swap A ↔ B (X)")
 
-            sourceSegment(viewModel.sourceB, dot: ParityTheme.buildAccent)
+            sourceSegment(viewModel.sourceB, dot: ParityTheme.buildAccent, compact: compact)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, compact ? 3 : 4)
         .padding(.vertical, 3)
         .background(ParityTheme.subtleFill)
         .clipShape(Capsule(style: .continuous))
@@ -232,18 +268,20 @@ struct MainWorkspaceView: View {
         )
     }
 
-    private func sourceSegment(_ desc: SourceDescriptor, dot: Color) -> some View {
+    private func sourceSegment(_ desc: SourceDescriptor, dot: Color, compact: Bool) -> some View {
         let isLoaded = desc.kind != .empty
-        let defaultTab = desc.slot == .reference ? 2 : 0
+        let isEng = viewModel.isEngineerMode
+        let defaultTab = isEng ? (desc.slot == .reference ? 2 : 0) : 2
+        let slotDisplayLabel = isEng ? desc.slot.label : (desc.slot == .reference ? "Original (A)" : "Updated (B)")
         let labelText: String = {
-            if isLoaded || viewModel.isEngineerMode { return desc.displayName }
+            if isLoaded || isEng { return desc.displayName }
             return desc.slot == .reference ? "Original (A)…" : "Updated (B)…"
         }()
 
         return Button {
             viewModel.openPicker(for: desc.slot, tab: defaultTab)
         } label: {
-            HStack(spacing: 5.5) {
+            HStack(spacing: compact ? 4.5 : 5.5) {
                 Circle()
                     .fill(isLoaded ? dot : dot.opacity(0.45))
                     .frame(width: 6.5, height: 6.5)
@@ -253,7 +291,7 @@ struct MainWorkspaceView: View {
                     .foregroundStyle(isLoaded ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(minWidth: 14, maxWidth: 148, alignment: .leading)
+                    .frame(minWidth: compact ? 42 : 28, maxWidth: compact ? 92 : 148, alignment: .leading)
 
                 if desc.kind.isLiveStream {
                     Circle()
@@ -261,13 +299,13 @@ struct MainWorkspaceView: View {
                         .frame(width: 5, height: 5)
                 }
             }
-            .padding(.horizontal, 6.5)
+            .padding(.horizontal, compact ? 5 : 6.5)
             .padding(.vertical, 4)
             .contentShape(Capsule())
         }
         .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 12, accent: dot, scaleAmount: 0.97, isCapsule: true, allowOuterRecoil: false))
         .contextMenu {
-            Button("Choose \(desc.slot.label)…") {
+            Button("Choose \(slotDisplayLabel)…") {
                 viewModel.openPicker(for: desc.slot, tab: defaultTab)
             }
             Button("Paste Clipboard to \(desc.slot.badge)") {
@@ -278,28 +316,30 @@ struct MainWorkspaceView: View {
                 Button("Reload Sources") {
                     Task { await viewModel.reloadAllSources() }
                 }
-                Button("Clear \(desc.slot.label)") {
+                Button("Clear \(slotDisplayLabel)") {
                     viewModel.clearSlot(desc.slot)
                 }
             }
         }
-        .help(desc.pixelSize.isEmpty ? "Select \(desc.slot.label) · Right-click for options" : "\(desc.displayName) · \(desc.pixelSize.formatted) · Right-click for options")
+        .help(desc.pixelSize.isEmpty ? "Select \(slotDisplayLabel) · Right-click for options" : "\(desc.displayName) · \(desc.pixelSize.formatted) · Right-click for options")
     }
 
-    private var modeSegmentedControl: some View {
+    private func modeSegmentedControl(compact: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(ComparisonMode.allCases) { mode in
                 let selected = viewModel.mode == mode && !viewModel.flickerEnabled
+                let fullTitle: String = (mode == .onionSkin && !viewModel.isEngineerMode) ? "Overlay" : mode.title
+                let displayTitle: String = (compact && mode == .sideBySide) ? "SBS" : fullTitle
                 Button {
                     withAnimation(ParityMotion.tab) {
                         viewModel.flickerEnabled = false
                         viewModel.mode = mode
                     }
                 } label: {
-                    Text(mode.title)
+                    Text(displayTitle)
                         .font(.system(size: 12, weight: selected ? .medium : .regular))
                         .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, compact ? 6.5 : 8)
                         .padding(.vertical, 5)
                         .background {
                             if selected {
@@ -315,7 +355,7 @@ struct MainWorkspaceView: View {
                         }
                 }
                 .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 6, active: selected))
-                .help("\(mode.title) (\(mode.shortcutDigit))")
+                .help("\(fullTitle) (\(mode.shortcutDigit))")
             }
         }
         .padding(2.5)
@@ -332,12 +372,13 @@ struct MainWorkspaceView: View {
     private var matchIndicator: some View {
         let pct = viewModel.globalSummary.matchPercentage
         let tint = ParityTheme.matchColor(pct)
+        let visualLabel = HumanTelemetryFormatter.formattedVisualMatchPercentage(pct)
         let label = viewModel.isEngineerMode
             ? String(format: "%.1f%%", pct)
-            : String(format: "%.0f%%", pct.rounded())
+            : visualLabel
         let helpText = viewModel.isEngineerMode
             ? String(format: "CIE Lab match · SSIM %.3f · mean ΔE %.2f · max ΔE %.1f", viewModel.globalSummary.ssim, viewModel.globalSummary.meanDeltaE, viewModel.globalSummary.maxDeltaE)
-            : String(format: "%.0f%% visual match · %@", pct.rounded(), HumanTelemetryFormatter.matchStatusLine(matchPercentage: pct, defectCount: viewModel.annotations.count))
+            : "\(visualLabel) visual match · \(HumanTelemetryFormatter.matchStatusLine(matchPercentage: pct, defectCount: viewModel.annotations.count))"
         return HStack(spacing: 5) {
             Circle()
                 .fill(tint)
@@ -542,7 +583,23 @@ struct MainWorkspaceView: View {
         let rawX = isHorizontal ? size.width * 0.5 : size.width * viewModel.transform.splitPosition
         let rawY = isHorizontal ? size.height * viewModel.transform.splitPosition : size.height * 0.5
         let x = min(max(rawX, 34), max(34, size.width - 34))
-        let y = min(max(rawY, 18), max(18, size.height - 18))
+        var handleY = min(max(rawY, 18), max(18, size.height - 18))
+        if viewModel.showOverlays && !isHorizontal {
+            if let overlapping = viewModel.measurements.first(where: { m in
+                let p1 = viewModel.imageUVToViewportPoint(m.startUV, in: size, sideBySideHalf: nil)
+                let p2 = viewModel.imageUVToViewportPoint(m.endUV, in: size, sideBySideHalf: nil)
+                let midX = (p1.x + p2.x) * 0.5
+                let midY = (p1.y + p2.y) * 0.5
+                let badgeY = midY < 24 ? midY + 14 : midY - 12
+                return abs(midX - x) < 62 && (abs(midY - handleY) < 24 || abs(badgeY - handleY) < 28)
+            }) {
+                let p1 = viewModel.imageUVToViewportPoint(overlapping.startUV, in: size, sideBySideHalf: nil)
+                let p2 = viewModel.imageUVToViewportPoint(overlapping.endUV, in: size, sideBySideHalf: nil)
+                let midY = (p1.y + p2.y) * 0.5
+                handleY = min(max(18, size.height - 64), midY + 26)
+            }
+        }
+        let y = handleY
         let vernierX = min(max(rawX, 92), max(92, size.width - 92))
         let topBannerVisible = viewModel.errorMessage != nil
             || viewModel.isAnnotating
@@ -695,14 +752,18 @@ struct MainWorkspaceView: View {
                 .allowsHitTesting(false)
             } else if missingSecondSource {
                 let missingSlot: SourceSlot = (viewModel.sourceA.kind == .empty) ? .reference : .build
+                let missingLabel = viewModel.isEngineerMode
+                    ? missingSlot.label
+                    : (missingSlot == .reference ? "Original (A)" : "Updated (B)")
+                let missingTab = viewModel.isEngineerMode ? (missingSlot == .reference ? 2 : 0) : 2
                 Button {
-                    viewModel.openPicker(for: missingSlot, tab: missingSlot == .reference ? 2 : 0)
+                    viewModel.openPicker(for: missingSlot, tab: missingTab)
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(missingSlot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent)
                             .frame(width: 5.5, height: 5.5)
-                        Text("Add \(missingSlot.label) (\(missingSlot == .reference ? "⌘O" : "⇧⌘O")) or drop onto canvas to compare")
+                        Text("Add \(missingLabel) (\(missingSlot == .reference ? "⌘O" : "⇧⌘O")) or drop onto canvas to compare")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(ParityTheme.textPrimary)
                     }
@@ -841,7 +902,7 @@ struct MainWorkspaceView: View {
                 active: viewModel.showMotionBar || viewModel.isRecordingLive,
                 accent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccent,
                 textAccent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccentText,
-                help: viewModel.isEngineerMode ? "120Hz Motion Scrubber (R)" : "Motion Timeline (R)"
+                help: viewModel.isEngineerMode ? "Show / Hide 120Hz Motion Timeline" : "Show / Hide Motion Timeline"
             ) {
                 viewModel.showMotionBar.toggle()
             }
@@ -961,22 +1022,24 @@ struct MainWorkspaceView: View {
                         .foregroundStyle(ParityTheme.textPrimary)
                         .frame(width: 30, alignment: .trailing)
 
-                    Rectangle()
-                        .fill(ParityTheme.hairline)
-                        .frame(width: 0.5, height: 12)
+                    if viewModel.isEngineerMode {
+                        Rectangle()
+                            .fill(ParityTheme.hairline)
+                            .frame(width: 0.5, height: 12)
 
-                    Button {
-                        viewModel.onionStyle = (viewModel.onionStyle == .normal) ? .difference : .normal
-                    } label: {
-                        Text(viewModel.onionStyle == .normal ? "Alpha" : "Diff")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(ParityTheme.textPrimary)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 2)
-                            .background(ParityTheme.subtleFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Button {
+                            viewModel.onionStyle = (viewModel.onionStyle == .normal) ? .difference : .normal
+                        } label: {
+                            Text(viewModel.onionStyle == .normal ? "Alpha" : "Diff")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(ParityTheme.subtleFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94, allowOuterRecoil: false))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94, allowOuterRecoil: false))
                 } else if viewModel.mode == .diffHeatmap {
                     if viewModel.isEngineerMode {
                         Text("ΔE")
@@ -1041,6 +1104,31 @@ struct MainWorkspaceView: View {
                         .padding(1.5)
                         .background(ParityTheme.subtleFill)
                         .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+
+                        Rectangle()
+                            .fill(ParityTheme.hairline)
+                            .frame(width: 0.5, height: 12)
+
+                        HStack(spacing: 4) {
+                            Text("Subtle")
+                                .font(.system(size: 9))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color(red: 0.10, green: 0.65, blue: 0.95), location: 0.00),
+                                    .init(color: Color(red: 0.22, green: 0.90, blue: 0.75), location: 0.35),
+                                    .init(color: Color(red: 0.98, green: 0.75, blue: 0.10), location: 0.70),
+                                    .init(color: Color(red: 1.00, green: 0.15, blue: 0.22), location: 1.00)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 44, height: 5)
+                            .clipShape(Capsule())
+                            Text("Major")
+                                .font(.system(size: 9))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                        }
                     }
                 }
 
@@ -1418,7 +1506,7 @@ private struct ExportSplitPill: View {
                 if viewModel.isEngineerMode {
                     viewModel.copyAIPromptToClipboard()
                 } else {
-                    viewModel.exportBundleWithSavePanel()
+                    viewModel.exportVisualReportWithSavePanel()
                 }
             } label: {
                 HStack(spacing: 4.5) {
@@ -1461,8 +1549,8 @@ private struct ExportSplitPill: View {
                             viewModel.exportBundleWithSavePanel()
                         }
                     } else {
-                        Button("Export Interactive Report (⇧⌘E)…") {
-                            viewModel.exportBundleWithSavePanel()
+                        Button("Export Visual Report (⇧⌘E)…") {
+                            viewModel.exportVisualReportWithSavePanel()
                         }
                         Button("Save Comparison PNG (⌘S)…") {
                             viewModel.saveRenderedViewPNG()
@@ -1486,10 +1574,10 @@ private struct ExportSplitPill: View {
                     }
                     .disabled(!viewModel.hasBothSources || viewModel.isExportingMedia)
                     Divider()
-                    Button("Save .parity Session (⇧⌘S)…") {
+                    Button(viewModel.isEngineerMode ? "Save .parity Session (⇧⌘S)…" : "Save Comparison (⇧⌘S)…") {
                         viewModel.saveSessionWithPanel()
                     }
-                    Button("Open .parity Session (⌥⌘O)…") {
+                    Button(viewModel.isEngineerMode ? "Open .parity Session (⌥⌘O)…" : "Open Saved Comparison (⌥⌘O)…") {
                         viewModel.openSessionWithPanel()
                     }
                     Divider()

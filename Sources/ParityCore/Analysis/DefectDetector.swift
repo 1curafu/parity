@@ -304,11 +304,8 @@ public enum DefectDetector {
             let pr = box.rect.pixelRect(in: contentSize)
             let tokenA = metrics.displayColorA
             let tokenB = metrics.displayColorB
-            let hasNamedToken = (metrics.tokenNameA != nil || metrics.tokenNameB != nil)
             let tokenLabelA = metrics.tokenNameA.map { "\($0) (\(tokenA.displayHex))" } ?? tokenA.displayHex
             let tokenLabelB = metrics.tokenNameB.map { "\($0) (\(tokenB.displayHex))" } ?? tokenB.displayHex
-            let colorWord = hasNamedToken ? "token" : "color"
-            let colorWordCap = hasNamedToken ? "Token" : "Color"
             let colorShift = metrics.effectiveColorDriftDeltaE
             let hasLocalShift = metrics.formattedShift != nil
 
@@ -326,69 +323,24 @@ public enum DefectDetector {
 
             let zone = spatialZoneLabel(for: box.rect)
             let title: String
-            var note: String
             if let shiftText = metrics.formattedShift {
                 if colorShift >= 6.0 {
                     title = "\(zone) shift & color"
-                    note = String(
-                        format: "Shifted %@ · %@ %@ → %@ (ΔE %.1f, %.0f%% match).",
-                        shiftText,
-                        colorWord,
-                        tokenLabelA,
-                        tokenLabelB,
-                        colorShift,
-                        metrics.matchPercentage
-                    )
                 } else {
                     title = "\(zone) offset (\(metrics.compactShiftBadge ?? shiftText))"
-                    note = String(
-                        format: "Build B element shifted %@ relative to Reference A (%.0f%% match, mean ΔE %.1f).",
-                        shiftText,
-                        metrics.matchPercentage,
-                        metrics.meanDeltaE
-                    )
                 }
             } else if colorShift < 1.5 && tokenLabelA == tokenLabelB {
-                title = "\(zone) visual mismatch"
-                note = String(
-                    format: "Layout / typography drift · %.0f%% match (mean ΔE %.1f).",
-                    metrics.matchPercentage,
-                    metrics.meanDeltaE
-                )
+                title = "\(zone) visual change"
             } else {
-                title = colorShift >= 8.0 ? "\(zone) color / style drift" : "\(zone) visual mismatch"
-                note = String(
-                    format: "%@ %@ → %@ (ΔE %.1f) · %.0f%% match (mean ΔE %.1f).",
-                    colorWordCap,
-                    tokenLabelA,
-                    tokenLabelB,
-                    colorShift,
-                    metrics.matchPercentage,
-                    metrics.meanDeltaE
-                )
+                title = colorShift >= 8.0 ? "\(zone) color change" : "\(zone) visual change"
             }
 
-            if let radiusDiff = metrics.formattedCornerRadiusDiff {
-                note += " Corner radius \(radiusDiff)."
-            }
-            if metrics.hasSignificantContrastChange,
-               let cA = metrics.contrastRatioA,
-               let cB = metrics.contrastRatioB {
-                var contrastNote = String(
-                    format: " WCAG contrast %.1f:1 (%@) → %.1f:1 (%@)",
-                    cA, ColorMath.wcagRating(for: cA),
-                    cB, ColorMath.wcagRating(for: cB)
-                )
-                if let lcA = metrics.apcaContrastA, let lcB = metrics.apcaContrastB {
-                    contrastNote += String(format: " · APCA Lc %+.0f → %+.0f", lcA, lcB)
-                }
-                note += contrastNote + "."
-            }
-
+            // Keep `note` empty for user-authored comments; all optical telemetry lives cleanly in `metrics`
+            // so Visual Mode never leaks raw ΔE/WCAG prose and Engineer Mode never duplicates or contradicts badges.
             results.append(AnnotationItem(
                 index: results.count + 1,
                 title: title,
-                note: note,
+                note: "",
                 severity: severity,
                 rect: box.rect,
                 metrics: metrics,

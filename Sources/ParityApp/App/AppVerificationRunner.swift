@@ -346,7 +346,20 @@ enum AppVerificationRunner {
         CATransaction.flush()
         try await Task.sleep(for: .milliseconds(300))
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("17-visual-adjust-light.png"))
-        print("✓ Captured 16-visual-mode-dark.png & 17-visual-adjust-light.png")
+
+        try captureSwiftUIView(
+            SourcePickerSheet(viewModel: viewModel, slot: .build).preferredColorScheme(.dark),
+            size: CGSize(width: 580, height: 500),
+            appearance: NSAppearance(named: .darkAqua),
+            to: outputDir.appendingPathComponent("14b-source-picker-visual-dark.png")
+        )
+        try captureSwiftUIView(
+            StudioGuideSheet(viewModel: viewModel, initialTab: .tour).preferredColorScheme(.dark),
+            size: CGSize(width: 780, height: 590),
+            appearance: NSAppearance(named: .darkAqua),
+            to: outputDir.appendingPathComponent("17b-guide-visual-dark.png")
+        )
+        print("✓ Captured 16-visual-mode-dark.png, 17-visual-adjust-light.png, 14b-source-picker-visual-dark.png & 17b-guide-visual-dark.png")
 
         // Restore Engineer full studio window for remaining verification steps
         viewModel.setWorkspaceMode(.engineer, persist: false)

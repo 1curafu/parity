@@ -93,8 +93,8 @@ public enum DemoPairGenerator {
         let annotations = [
             AnnotationItem(
                 index: 1,
-                title: "CTA shifted & wrong token",
-                note: "Button is shifted +6px right / +4px down, radius is 10px instead of 16px, and accent fill drifted from sky cyan to royal blue.",
+                title: "Primary button shift & color",
+                note: "",
                 severity: .critical,
                 rect: ctaRect,
                 metrics: ctaMetrics,
@@ -103,7 +103,7 @@ public enum DemoPairGenerator {
             AnnotationItem(
                 index: 2,
                 title: "Status badge tint & offset",
-                note: "Live badge dot is misaligned vertically by 3px and uses amber instead of emerald.",
+                note: "",
                 severity: .visual,
                 rect: badgeRect,
                 metrics: badgeMetrics,

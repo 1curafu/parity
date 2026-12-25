@@ -79,7 +79,7 @@ struct StudioGuideSheet: View {
         case .tour:
             _selectedTopic = State(initialValue: .splitCurtain)
         case .opticalLab:
-            _selectedTopic = State(initialValue: .opticalLab)
+            _selectedTopic = State(initialValue: viewModel.isEngineerMode ? .opticalLab : .splitCurtain)
         case .commandDeck:
             _selectedTopic = State(initialValue: .commandDeck)
         }
@@ -211,7 +211,7 @@ struct StudioGuideSheet: View {
                             Image(systemName: "chevron.left.forwardslash.chevron.right")
                                 .font(.system(size: 10))
                                 .foregroundStyle(ParityTheme.refAccentText)
-                            Text("Engineer Mode…")
+                            Text("Switch to Engineer")
                                 .font(.system(size: 11.5, weight: .medium))
                             Spacer()
                         }
@@ -289,57 +289,66 @@ struct StudioGuideSheet: View {
 
     @ViewBuilder
     private var detailBody: some View {
+        let isEng = viewModel.isEngineerMode
         switch selectedTopic {
         case .splitCurtain:
             focusedTipStage(
-                title: "Magnetic Split Curtain & Auto-Align",
-                subtitle: "Drag the optical A ↔ B divider across both layers at 120Hz to expose 1px shifts and color drift. Live shift and ΔE telemetry rides the curtain as you sweep.",
+                title: isEng ? "Magnetic Split Curtain & Auto-Align" : "Drag the Split Divider & Align Layers",
+                subtitle: isEng
+                    ? "Drag the optical A ↔ B divider across both layers at 120Hz to expose 1px shifts and color drift. Live shift and ΔE telemetry rides the curtain as you sweep."
+                    : "Slide the divider left and right to compare Original (A) against Updated (B) smoothly. Auto-Align snaps slightly shifted screenshots right into place.",
                 actionTitle: "Try Split in Studio",
                 shortcut: "1 · ⇧⌘G",
                 accent: ParityTheme.refAccent
             ) {
                 viewModel.launchGuidedFeature(.splitCurtain)
             } preview: {
-                MiniSplitCurtainDemo()
+                MiniSplitCurtainDemo(isEngineerMode: isEng)
             }
 
         case .autoScan:
             focusedTipStage(
-                title: "Perceptual Diff Heatmap & Auto-Scan",
-                subtitle: "Switch layers inside the preview to see how CIE Lab ΔE isolates shifted elements, maps 244 Tailwind or CSS variables, and checks WCAG + APCA contrast.",
-                actionTitle: "Run Auto-Scan in Studio",
+                title: isEng ? "Perceptual Diff Heatmap & Auto-Scan" : "Highlight & Find Visual Differences",
+                subtitle: isEng
+                    ? "Switch layers inside the preview to see how CIE Lab ΔE isolates shifted elements, maps 244 Tailwind or CSS variables, and checks WCAG + APCA contrast."
+                    : "Switch views inside the preview to see how Parity spotlights moved buttons, color changes, and subtle visual edits automatically.",
+                actionTitle: isEng ? "Run Auto-Scan in Studio" : "Find Changes in Studio",
                 shortcut: "3 · ⇧⌘A",
                 accent: ParityTheme.statusBad
             ) {
                 viewModel.launchGuidedFeature(.autoScan)
             } preview: {
-                MiniHeatmapAutoScanDemo()
+                MiniHeatmapAutoScanDemo(isEngineerMode: isEng)
             }
 
         case .pixelLoupe:
             focusedTipStage(
-                title: "8× Pixel Loupe & Axis-Locked Caliper",
-                subtitle: "Inspect exact sRGB #HEX values and pixel-level ΔE on hover, or hold Shift with the Caliper tool to measure exact spacing gaps in pixels.",
+                title: isEng ? "8× Pixel Loupe & Axis-Locked Caliper" : "Zoom Loupe & Distance Ruler",
+                subtitle: isEng
+                    ? "Inspect exact sRGB #HEX values and pixel-level ΔE on hover, or hold Shift with the Caliper tool to measure exact spacing gaps in pixels."
+                    : "Hover with the Zoom Loupe to inspect fine details side by side, or drag the Measure tool (hold Shift for straight lines) to check spacing.",
                 actionTitle: "Enable Loupe in Studio",
                 shortcut: "Z · M",
                 accent: ParityTheme.statusGood
             ) {
                 viewModel.launchGuidedFeature(.pixelLoupe)
             } preview: {
-                MiniLoupeCaliperDemo()
+                MiniLoupeCaliperDemo(isEngineerMode: isEng)
             }
 
         case .motionSync:
             focusedTipStage(
-                title: "120Hz Spring Lag & Peak Sync",
-                subtitle: "Compare recorded animations or live ScreenCaptureKit buffers frame-by-frame. Auto-Align locks delayed springs and jumps straight to peak overshoot.",
-                actionTitle: "Jump to Peak in Studio",
-                shortcut: "R · Space",
+                title: isEng ? "120Hz Spring Lag & Peak Sync" : "Smooth Slow-Motion Playback",
+                subtitle: isEng
+                    ? "Compare recorded animations or live ScreenCaptureKit buffers frame-by-frame. Auto-Align locks delayed springs and jumps straight to peak overshoot."
+                    : "Play videos, animations, or recorded windows in slow motion and scrub frame by frame to catch timing differences and visual glitches.",
+                actionTitle: isEng ? "Jump to Peak in Studio" : "Inspect Motion in Studio",
+                shortcut: "Space · , .",
                 accent: ParityTheme.buildAccent
             ) {
                 viewModel.launchGuidedFeature(.motionPeak)
             } preview: {
-                MiniSpringMotionDemo()
+                MiniSpringMotionDemo(isEngineerMode: isEng)
             }
 
         case .opticalLab:
@@ -626,7 +635,46 @@ struct StudioGuideSheet: View {
     }
 
     private var allShortcuts: [ShortcutEntry] {
-        [
+        if !viewModel.isEngineerMode {
+            return [
+                // Compare
+                .init(keys: "1 / 2 / 3 / 4", title: "Split / Overlay / Diff / Side-by-Side", category: .compare),
+                .init(keys: "H", title: "Vertical / Horizontal Split Divider", category: .compare),
+                .init(keys: "X", title: "Swap Original (A) ↔ Updated (B)", category: .compare),
+                .init(keys: "V", title: "Show / Hide Highlights", category: .compare),
+                .init(keys: "0  /  ⌘0", title: "Reset Zoom & Position to Fit", category: .compare),
+                .init(keys: "⌘=  /  ⌘-", title: "Zoom In / Zoom Out", category: .compare),
+                .init(keys: "⌥⌘I", title: "Toggle Inspector Sidebar", category: .compare),
+                .init(keys: "⌥⌘E", title: "Switch Visual / Engineer Mode", category: .compare),
+
+                // Inspect
+                .init(keys: "⇧⌘A", title: "Find Visual Differences", category: .inspect),
+                .init(keys: "⇧⌘G", title: "Align Layers Automatically", category: .inspect),
+                .init(keys: "Z", title: "Zoom Loupe", category: .inspect),
+                .init(keys: "M", title: "Measure Distance (Shift locks axis)", category: .inspect),
+                .init(keys: "A", title: "Highlight & Comment (Esc exits)", category: .inspect),
+                .init(keys: "⌘Z  /  ⇧⌘Z", title: "Undo / Redo", category: .inspect),
+                .init(keys: "⌫", title: "Delete Selected Highlight", category: .inspect),
+                .init(keys: "← ↑ ↓ →", title: "Nudge Updated Layer 1px (⇧ = 10px)", category: .inspect),
+
+                // Motion
+                .init(keys: "Space", title: "Play / Pause Motion", category: .motion),
+                .init(keys: ",  /  .", title: "Step Previous / Next Frame", category: .motion),
+                .init(keys: "R  /  ⇧⌘R", title: "Record Live Window Motion", category: .motion),
+
+                // Files & Export
+                .init(keys: "⌘N", title: "New Parity Window", category: .files),
+                .init(keys: "⌘O  /  ⇧⌘O", title: "Choose Original (A) / Updated (B)", category: .files),
+                .init(keys: "⌘V  /  ⇧⌘V", title: "Paste Image or Link to A / B", category: .files),
+                .init(keys: "⇧⌘E", title: "Export Visual Comparison Report", category: .files),
+                .init(keys: "⌘S  /  ⌥⌘C", title: "Save PNG / Copy Comparison Image", category: .files),
+                .init(keys: "⇧⌘S  /  ⌥⌘O", title: "Save / Open Comparison File", category: .files),
+                .init(keys: "⌘R  /  ⇧⌘L", title: "Reload Sources / Toggle Theme", category: .files),
+                .init(keys: "⌘/", title: "Open Parity Guide", category: .files),
+            ]
+        }
+
+        return [
             // Compare
             .init(keys: "1 / 2 / 3 / 4", title: "Split / Onion / Diff / Side-by-Side", category: .compare),
             .init(keys: "F", title: "Toggle Flicker (A ↔ B)", category: .compare),
@@ -636,6 +684,7 @@ struct StudioGuideSheet: View {
             .init(keys: "0  /  ⌘0", title: "Reset Zoom & Pan to Fit", category: .compare),
             .init(keys: "⌘=  /  ⌘-", title: "Zoom In / Zoom Out", category: .compare),
             .init(keys: "⌥⌘I", title: "Toggle Inspector Drawer", category: .compare),
+            .init(keys: "⌥⌘E", title: "Switch Visual / Engineer Mode", category: .compare),
 
             // Inspect
             .init(keys: "⇧⌘A", title: "Auto-Scan Visual Defects", category: .inspect),
@@ -663,8 +712,7 @@ struct StudioGuideSheet: View {
             .init(keys: "⌘S  /  ⌥⌘C", title: "Save PNG / Copy Rendered View", category: .files),
             .init(keys: "⇧⌘S  /  ⌥⌘O", title: "Save / Open .parity Session", category: .files),
             .init(keys: "⌘R  /  ⇧⌘L", title: "Reload Sources / Toggle Theme", category: .files),
-            .init(keys: "⌥⌘E", title: "Switch Visual / Engineer Mode", category: .compare),
-            .init(keys: "⌘/", title: "Open Parity Playbook", category: .files),
+            .init(keys: "⌘/", title: "Open Parity Guide", category: .files),
         ]
     }
 
@@ -793,9 +841,9 @@ struct StudioGuideSheet: View {
                     Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
                     gestureRow(gesture: "⌥ + Drag", desc: "Pan while in Split mode")
                     Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
-                    gestureRow(gesture: "⇧ + Drag", desc: "Axis-lock Pixel Caliper")
+                    gestureRow(gesture: "⇧ + Drag", desc: viewModel.isEngineerMode ? "Axis-lock Pixel Caliper" : "Lock measurement straight")
                     Rectangle().fill(ParityTheme.hairline).frame(height: 0.5).padding(.horizontal, 10)
-                    gestureRow(gesture: "Drop Left / Right", desc: "Load Reference A or Build B")
+                    gestureRow(gesture: "Drop Left / Right", desc: viewModel.isEngineerMode ? "Load Reference A or Build B" : "Load Original (A) or Updated (B)")
                 }
                 .background(ParityTheme.subtleFill)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -822,6 +870,7 @@ struct StudioGuideSheet: View {
 // MARK: - Interactive Mini Stage 1: Draggable Split Curtain
 
 private struct MiniSplitCurtainDemo: View {
+    var isEngineerMode: Bool = true
     @State private var splitFrac: CGFloat = 0.50
     @State private var aligned = false
     @Environment(\.colorScheme) private var colorScheme
@@ -883,7 +932,7 @@ private struct MiniSplitCurtainDemo: View {
                 // Top-right alignment toggle pill
                 VStack {
                     HStack {
-                        Text("Drag curtain")
+                        Text(isEngineerMode ? "Drag curtain" : "Drag divider")
                             .font(.system(size: 9, weight: .medium, design: .monospaced))
                             .foregroundStyle(Color.white.opacity(0.55))
                         Spacer()
@@ -892,7 +941,7 @@ private struct MiniSplitCurtainDemo: View {
                                 aligned.toggle()
                             }
                         } label: {
-                            Text(aligned ? "Aligned ✓" : "Offset +6,+4")
+                            Text(aligned ? "Aligned ✓" : (isEngineerMode ? "Offset +6,+4" : "Shifted 6px"))
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(aligned ? Color(red: 0.20, green: 0.83, blue: 0.60) : Color(red: 0.96, green: 0.62, blue: 0.04))
                                 .padding(.horizontal, 6)
@@ -944,6 +993,7 @@ private struct MiniSplitCurtainDemo: View {
 // MARK: - Interactive Mini Stage 2: CIE Lab Heatmap & Auto-Scan
 
 private struct MiniHeatmapAutoScanDemo: View {
+    var isEngineerMode: Bool = true
     @State private var layerMode: Int = 2 // 0 = Raw, 1 = Heatmap, 2 = Auto-Scan
 
     var body: some View {
@@ -953,11 +1003,13 @@ private struct MiniHeatmapAutoScanDemo: View {
             VStack(spacing: 7) {
                 // Mode switch strip
                 HStack(spacing: 3) {
-                    layerChip("Raw", index: 0)
-                    layerChip("Heatmap", index: 1)
-                    layerChip("Auto-Scan", index: 2)
+                    layerChip(isEngineerMode ? "Raw" : "Normal", index: 0)
+                    layerChip(isEngineerMode ? "Heatmap" : "Highlights", index: 1)
+                    layerChip(isEngineerMode ? "Auto-Scan" : "Find Changes", index: 2)
                     Spacer()
-                    Text(layerMode == 0 ? "95.1%" : "ΔE 47.4")
+                    Text(layerMode == 0
+                         ? (isEngineerMode ? "95.1%" : "95% match")
+                         : (isEngineerMode ? "ΔE 47.4" : "1 difference"))
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(layerMode == 0 ? Color.white.opacity(0.7) : Color(red: 0.97, green: 0.44, blue: 0.44))
                 }
@@ -1002,7 +1054,7 @@ private struct MiniHeatmapAutoScanDemo: View {
                                 .background(Color(red: 0.86, green: 0.15, blue: 0.15))
                                 .clipShape(RoundedRectangle(cornerRadius: 3))
 
-                            Text("+6, +4px · #38BDF8 → #2563EB")
+                            Text(isEngineerMode ? "+6, +4px · #38BDF8 → #2563EB" : "Moved 6px right, 4px down · Color changed")
                                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
@@ -1044,12 +1096,13 @@ private struct MiniHeatmapAutoScanDemo: View {
 // MARK: - Interactive Mini Stage 3: 8× Pixel Loupe & Caliper
 
 private struct MiniLoupeCaliperDemo: View {
+    var isEngineerMode: Bool = true
     @State private var presetIndex: Int = 0
 
-    private let presets: [(label: String, a: RGBAColor, b: RGBAColor)] = [
-        ("CTA Fill", RGBAColor(r: 56, g: 189, b: 248), RGBAColor(r: 37, g: 99, b: 235)),
-        ("Badge Dot", RGBAColor(r: 52, g: 211, b: 153), RGBAColor(r: 245, g: 158, b: 11)),
-        ("Text", RGBAColor(r: 141, g: 151, b: 171), RGBAColor(r: 82, g: 88, b: 102)),
+    private let presets: [(label: String, visualLabel: String, a: RGBAColor, b: RGBAColor)] = [
+        ("CTA Fill", "Button", RGBAColor(r: 56, g: 189, b: 248), RGBAColor(r: 37, g: 99, b: 235)),
+        ("Badge Dot", "Status Dot", RGBAColor(r: 52, g: 211, b: 153), RGBAColor(r: 245, g: 158, b: 11)),
+        ("Text", "Subtitle", RGBAColor(r: 141, g: 151, b: 171), RGBAColor(r: 82, g: 88, b: 102)),
     ]
 
     var body: some View {
@@ -1066,7 +1119,7 @@ private struct MiniLoupeCaliperDemo: View {
                         Button {
                             withAnimation(ParityMotion.micro) { presetIndex = idx }
                         } label: {
-                            Text(p.label)
+                            Text(isEngineerMode ? p.label : p.visualLabel)
                                 .font(.system(size: 9, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? .white : .white.opacity(0.6))
                                 .padding(.horizontal, 6)
@@ -1077,8 +1130,10 @@ private struct MiniLoupeCaliperDemo: View {
                         .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 10, scaleAmount: 0.93, isCapsule: true, allowOuterRecoil: false))
                     }
                     Spacer()
-                    Text(String(format: "ΔE %.1f", dE))
-                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    Text(isEngineerMode
+                         ? String(format: "ΔE %.1f", dE)
+                         : HumanTelemetryFormatter.loupeVerdict(deltaE: dE, thresholdDeltaE: 2.5))
+                        .font(.system(size: 9, weight: .bold, design: isEngineerMode ? .monospaced : .default))
                         .foregroundStyle(Color(red: 0.97, green: 0.44, blue: 0.44))
                 }
 
@@ -1105,8 +1160,8 @@ private struct MiniLoupeCaliperDemo: View {
                             Rectangle().fill(Color(red: 0.38, green: 0.65, blue: 0.98)).frame(width: 1.5, height: 10)
                         }
 
-                        Text("\(item.a.hexString) → \(item.b.hexString)")
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        Text(isEngineerMode ? "\(item.a.hexString) → \(item.b.hexString)" : "Color & width compared side by side")
+                            .font(.system(size: 9.5, weight: .medium, design: isEngineerMode ? .monospaced : .default))
                             .foregroundStyle(Color.white.opacity(0.82))
                     }
                 }
@@ -1160,6 +1215,7 @@ private struct MiniLoupeCaliperDemo: View {
 // MARK: - Interactive Mini Stage 4: Live 120Hz Spring Lag & Peak Sync
 
 private struct MiniSpringMotionDemo: View {
+    var isEngineerMode: Bool = true
     @State private var synced = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1174,14 +1230,16 @@ private struct MiniSpringMotionDemo: View {
 
                 VStack(spacing: 8) {
                     HStack {
-                        Text(synced ? "0f lag · Locked" : "+3f lag · Overshoot")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        Text(synced
+                             ? (isEngineerMode ? "0f lag · Locked" : "In sync ✓")
+                             : (isEngineerMode ? "+6f (50ms) lag · Overshoot" : "Delayed start · Extra bounce"))
+                            .font(.system(size: 9, weight: .semibold, design: isEngineerMode ? .monospaced : .default))
                             .foregroundStyle(synced ? Color(red: 0.20, green: 0.83, blue: 0.60) : Color(red: 0.97, green: 0.44, blue: 0.44))
                         Spacer()
                         Button {
                             withAnimation(ParityMotion.micro) { synced.toggle() }
                         } label: {
-                            Text(synced ? "Synced ✓" : "Sync Start")
+                            Text(synced ? "Synced ✓" : (isEngineerMode ? "Sync Start" : "Sync Timing"))
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 7)

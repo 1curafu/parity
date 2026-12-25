@@ -54,6 +54,10 @@ struct ParityStudioApp: App {
         return vm.showLaunchScreen || vm.loadingActivity != nil
     }
 
+    private var isEngineer: Bool {
+        activeVM?.isEngineerMode ?? false
+    }
+
     var body: some Scene {
         WindowGroup("Parity") {
             ParityWindowSceneView()
@@ -72,14 +76,14 @@ struct ParityStudioApp: App {
 
                 Divider()
 
-                Button("Choose Reference (A)…") {
+                Button(isEngineer ? "Choose Reference (A)…" : "Choose Original (A)…") {
                     activeVM?.openPicker(for: .reference, tab: 2)
                 }
                 .keyboardShortcut("o", modifiers: [.command])
                 .disabled(commandsBlocked)
 
-                Button("Choose Build (B)…") {
-                    activeVM?.openPicker(for: .build, tab: 0)
+                Button(isEngineer ? "Choose Build (B)…" : "Choose Updated (B)…") {
+                    activeVM?.openPicker(for: .build, tab: isEngineer ? 0 : 2)
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(commandsBlocked)
@@ -204,19 +208,19 @@ struct ParityStudioApp: App {
 
                 Divider()
 
-                Button("Swap Reference A ↔ Build B") {
+                Button(isEngineer ? "Swap Reference A ↔ Build B" : "Swap Original A ↔ Updated B") {
                     activeVM?.swapSources()
                 }
                 .keyboardShortcut("x", modifiers: [.command, .shift])
                 .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
 
-                Button("Auto-Scan Visual Defects") {
+                Button(isEngineer ? "Auto-Scan Visual Defects" : "Find Visual Differences") {
                     activeVM?.autoDetectDefects()
                 }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(commandsBlocked || !(activeVM?.hasBothSources ?? false))
 
-                Button("Auto-Align Spatial Offset") {
+                Button(isEngineer ? "Auto-Align Spatial Offset" : "Align Layers") {
                     activeVM?.autoAlignSpatialOffset()
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
@@ -227,19 +231,19 @@ struct ParityStudioApp: App {
                 Button("Toggle Flicker (A ↔ B)") {
                     activeVM?.flickerEnabled.toggle()
                 }
-                .disabled(commandsBlocked || !(activeVM?.hasBothSources ?? false))
+                .disabled(commandsBlocked || !isEngineer || !(activeVM?.hasBothSources ?? false))
 
                 Button("Toggle Split Orientation") {
                     activeVM?.toggleSplitOrientation()
                 }
                 .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
 
-                Button("Toggle 8× Pixel Loupe") {
+                Button(isEngineer ? "Toggle 8× Pixel Loupe" : "Toggle Zoom Loupe") {
                     activeVM?.loupeEnabled.toggle()
                 }
                 .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
 
-                Button("Annotate Defect Box") {
+                Button(isEngineer ? "Annotate Defect Box" : "Highlight Difference") {
                     activeVM?.isAnnotating.toggle()
                 }
                 .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
@@ -247,9 +251,9 @@ struct ParityStudioApp: App {
                 Button("Draw Ignore Mask (G)") {
                     activeVM?.isMasking.toggle()
                 }
-                .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
+                .disabled(commandsBlocked || !isEngineer || !(activeVM?.hasAnySource ?? false))
 
-                Button("Pixel Caliper Tool") {
+                Button(isEngineer ? "Pixel Caliper Tool" : "Measure Distance") {
                     activeVM?.isMeasuring.toggle()
                 }
                 .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
@@ -273,6 +277,7 @@ struct ParityStudioApp: App {
                         }
                     }
                 }
+                .disabled(!isEngineer)
 
                 Divider()
 
@@ -315,11 +320,11 @@ struct ParityStudioApp: App {
                 Divider()
 
                 Button("Set Loop In (I)") { activeVM?.setLoopIn() }
-                    .disabled(commandsBlocked || (activeVM?.timeline.frameCount ?? 0) <= 1)
+                    .disabled(commandsBlocked || !isEngineer || (activeVM?.timeline.frameCount ?? 0) <= 1)
                 Button("Set Loop Out (O)") { activeVM?.setLoopOut() }
-                    .disabled(commandsBlocked || (activeVM?.timeline.frameCount ?? 0) <= 1)
+                    .disabled(commandsBlocked || !isEngineer || (activeVM?.timeline.frameCount ?? 0) <= 1)
                 Button("Clear Loop Range (L)") { activeVM?.clearLoopRange() }
-                    .disabled(commandsBlocked || (activeVM?.timeline.frameCount ?? 0) <= 1)
+                    .disabled(commandsBlocked || !isEngineer || (activeVM?.timeline.frameCount ?? 0) <= 1)
 
                 Divider()
 
@@ -333,21 +338,29 @@ struct ParityStudioApp: App {
                     activeVM?.autoAlignMotionStart()
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-                .disabled(commandsBlocked || (activeVM?.timeline.framesA.count ?? 0) < 2)
+                .disabled(commandsBlocked || !isEngineer || (activeVM?.timeline.framesA.count ?? 0) < 2)
             }
 
             CommandMenu("Export") {
-                Button("Copy AI Visual Diff Prompt") {
-                    activeVM?.copyAIPromptToClipboard()
-                }
-                .keyboardShortcut("e", modifiers: [.command])
-                .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
+                if isEngineer {
+                    Button("Copy AI Visual Diff Prompt") {
+                        activeVM?.copyAIPromptToClipboard()
+                    }
+                    .keyboardShortcut("e", modifiers: [.command])
+                    .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
 
-                Button("Export Bundle + Interactive report.html…") {
-                    activeVM?.exportBundleWithSavePanel()
+                    Button("Export Bundle + Interactive report.html…") {
+                        activeVM?.exportBundleWithSavePanel()
+                    }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
+                } else {
+                    Button("Export Visual Comparison Report…") {
+                        activeVM?.exportVisualReportWithSavePanel()
+                    }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
                 }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(commandsBlocked || !(activeVM?.hasAnySource ?? false))
 
                 Divider()
 
@@ -369,13 +382,14 @@ struct ParityStudioApp: App {
             }
 
             CommandMenu("Appearance") {
-                Button((activeVM?.isEngineerMode ?? false) ? "Switch to Visual Mode" : "Switch to Engineer Mode") {
+                Button(isEngineer ? "Switch to Visual Mode" : "Switch to Engineer Mode") {
                     activeVM?.toggleWorkspaceMode()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .option])
 
                 ForEach(WorkspaceMode.allCases) { mode in
-                    Button("Workspace: \(mode.title)") {
+                    let selected = activeVM?.workspaceMode == mode
+                    Button("\(selected ? "✓ " : "")Workspace: \(mode.title)") {
                         activeVM?.setWorkspaceMode(mode, persist: true)
                     }
                 }
@@ -390,14 +404,15 @@ struct ParityStudioApp: App {
                 Divider()
 
                 ForEach(AppearanceMode.allCases) { mode in
-                    Button(mode.title) {
+                    let selected = activeVM?.appearance == mode
+                    Button("\(selected ? "✓ " : "")\(mode.title)") {
                         activeVM?.appearance = mode
                     }
                 }
             }
 
             CommandGroup(replacing: .help) {
-                Button("Parity Playbook & Shortcuts") {
+                Button("Parity Guide & Shortcuts") {
                     activeVM?.showGuide = true
                 }
                 .keyboardShortcut("/", modifiers: [.command])

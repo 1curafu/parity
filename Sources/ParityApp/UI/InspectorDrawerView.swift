@@ -126,7 +126,7 @@ struct InspectorDrawerView: View {
 
             HStack(alignment: .firstTextBaseline) {
                 Text(hasPair
-                     ? (isEng ? String(format: "%.1f%%", matchPct) : String(format: "%.0f%%", matchPct.rounded()))
+                     ? (isEng ? String(format: "%.1f%%", matchPct) : HumanTelemetryFormatter.formattedVisualMatchPercentage(matchPct))
                      : "—")
                     .font(.system(size: 28, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
@@ -188,11 +188,15 @@ struct InspectorDrawerView: View {
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 4)
                 Button {
-                    withAnimation(ParityMotion.tab) {
-                        viewModel.inspectorTab = .controls
+                    if isEng {
+                        withAnimation(ParityMotion.tab) {
+                            viewModel.inspectorTab = .controls
+                        }
+                    } else {
+                        viewModel.fitBuildToOriginalSize()
                     }
                 } label: {
-                    Text("Adjust")
+                    Text(isEng ? "Adjust" : "Fit Size")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(ParityTheme.textPrimary)
                         .padding(.horizontal, 6)
@@ -361,8 +365,8 @@ struct InspectorDrawerView: View {
         }
         .padding(14)
 
-        // Ignore Masks section (shown when active)
-        if !viewModel.ignoreRegions.isEmpty {
+        // Ignore Masks section (Engineer Mode only, shown when active)
+        if isEng && !viewModel.ignoreRegions.isEmpty {
             sectionDivider
 
             let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
@@ -420,7 +424,7 @@ struct InspectorDrawerView: View {
             let contentSize = viewModel.transform.contentPixelSize(referenceSize: viewModel.activeReferencePixelSize)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    sectionTitle("Caliper (\(viewModel.measurements.count))")
+                    sectionTitle(isEng ? "Caliper (\(viewModel.measurements.count))" : "Measurements (\(viewModel.measurements.count))")
                     Spacer()
                     Button {
                         viewModel.clearMeasurements()
@@ -445,9 +449,11 @@ struct InspectorDrawerView: View {
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                                 .foregroundStyle(ParityTheme.textPrimary)
                             Spacer()
-                            Text("(\(pm.x1),\(pm.y1))→(\(pm.x2),\(pm.y2))")
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(ParityTheme.textTertiary)
+                            if isEng {
+                                Text("(\(pm.x1),\(pm.y1))→(\(pm.x2),\(pm.y2))")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(ParityTheme.textTertiary)
+                            }
                             Button {
                                 viewModel.deleteMeasurement(m.id)
                             } label: {
@@ -751,10 +757,10 @@ struct InspectorDrawerView: View {
                                         : (apcaFailed ? ParityTheme.statusWarn : (apcaImprovedOrStrong ? ParityTheme.refAccentText : ParityTheme.statusWarn))
                                     let apcaSuffix: String = {
                                         guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
-                                        return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
+                                        return String(format: " · Lc %+.0f → %+.0f", lcA, lcB)
                                     }()
                                     Text(String(
-                                        format: "WCAG %.1f→%.1f %@%@",
+                                        format: "WCAG %.1f → %.1f %@%@",
                                         cA, cB, ColorMath.wcagRating(for: cB), apcaSuffix
                                     ))
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
@@ -800,7 +806,7 @@ struct InspectorDrawerView: View {
                         .padding(.top, 2)
                     }
 
-                    if ColorMath.deltaE(m.displayColorA, m.displayColorB) >= 3.0 {
+                    if m.effectiveColorDriftDeltaE >= 3.0 {
                         HStack(spacing: 6) {
                             Text("Colors")
                                 .font(.system(size: 10.5))
@@ -850,12 +856,12 @@ struct InspectorDrawerView: View {
                 Color.clear.frame(height: 50)
             }
             Text(label)
-                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .font(.system(size: label.count == 1 ? 8 : 8.5, weight: .semibold, design: label.count == 1 ? .monospaced : .default))
                 .foregroundStyle(dot)
-                .padding(.horizontal, 3.5)
-                .padding(.vertical, 1)
-                .background(ParityTheme.elevatedBG.opacity(0.88))
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .padding(.horizontal, label.count == 1 ? 4 : 5)
+                .padding(.vertical, 1.5)
+                .background(ParityTheme.elevatedBG.opacity(0.90))
+                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                 .padding(3.5)
         }
         .frame(maxWidth: .infinity)
@@ -887,7 +893,7 @@ struct InspectorDrawerView: View {
                 if isEng {
                     viewModel.copyAIPromptToClipboard()
                 } else {
-                    viewModel.exportBundleWithSavePanel()
+                    viewModel.exportVisualReportWithSavePanel()
                 }
             } label: {
                 HStack {
@@ -1064,7 +1070,7 @@ struct InspectorDrawerView: View {
                     .disabled(!viewModel.hasBothSources || viewModel.isAutoAligning)
                     .opacity(viewModel.hasBothSources ? 1 : 0.4)
 
-                    if viewModel.transform.buildOffsetPixels != .zero {
+                    if viewModel.transform.buildOffsetPixels != .zero || abs(viewModel.transform.buildScale - 1.0) > 0.001 {
                         Button {
                             viewModel.resetSpatialAlignmentOnly()
                         } label: {
@@ -1166,7 +1172,7 @@ struct InspectorDrawerView: View {
             VStack(alignment: .leading, spacing: 8) {
                 sectionTitle("Experience")
                 workspaceModeRow
-                Text("Switch to Engineer (⌥⌘E) for ΔE optics, design tokens, WCAG/APCA contrast, window trim & AI fix prompts.")
+                Text("Switch to Engineer (⌥⌘E) for color metrics, design tokens, accessibility contrast, window trim & AI fix prompts.")
                     .font(.system(size: 11))
                     .foregroundStyle(ParityTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -52,6 +52,7 @@ public enum SensitivityPreset: String, CaseIterable, Identifiable, Sendable {
     }
 
     public static func nearest(for thresholdDeltaE: Double) -> SensitivityPreset {
+        guard thresholdDeltaE.isFinite else { return .balanced }
         if thresholdDeltaE < 1.75 { return .strict }
         if thresholdDeltaE <= 4.25 { return .balanced }
         return .relaxed
@@ -62,12 +63,19 @@ public enum SensitivityPreset: String, CaseIterable, Identifiable, Sendable {
 /// corner radius, WCAG/APCA, OCR, 120Hz frames) into calm, human-readable descriptions
 /// for Visual mode — zero duplicated analysis logic.
 public enum HumanTelemetryFormatter {
+    /// Formats a Visual-mode similarity percentage without falsely rounding real sub-1% diffs up to "100%".
+    public static func formattedVisualMatchPercentage(_ percentage: Double) -> String {
+        guard percentage.isFinite else { return "0%" }
+        let clamped = min(max(percentage, 0.0), 100.0)
+        if clamped >= 99.95 { return "100%" }
+        if clamped >= 99.5 { return "99.9%" }
+        return String(format: "%.0f%%", clamped.rounded())
+    }
+
     public static func matchStatusLine(matchPercentage: Double, defectCount: Int) -> String {
-        if matchPercentage >= 99.5 && defectCount == 0 {
-            return "Identical"
-        }
-        if matchPercentage >= 99.0 && defectCount == 0 {
-            return "Nearly identical"
+        if matchPercentage >= 99.95 {
+            if defectCount == 0 { return "Identical" }
+            return defectCount == 1 ? "1 note" : "\(defectCount) notes"
         }
         if defectCount == 1 {
             return "1 visible difference"
@@ -75,17 +83,35 @@ public enum HumanTelemetryFormatter {
         if defectCount > 1 {
             return "\(defectCount) visible differences"
         }
+        if matchPercentage >= 99.0 {
+            return "Nearly identical"
+        }
         if matchPercentage >= 94.0 {
             return "Minor differences"
         }
         return "Major differences"
     }
 
+    /// Single source of truth for Visual loupe threshold gating so text verdict and color badge never contradict.
+    private static func effectiveVisualLoupeGate(for thresholdDeltaE: Double) -> Double {
+        guard thresholdDeltaE.isFinite else { return 2.5 }
+        if thresholdDeltaE <= 0 { return 0.1 }
+        return min(max(thresholdDeltaE, 0.1), 10.0)
+    }
+
+    public static func loupeIsDifferent(deltaE: Double, thresholdDeltaE: Double) -> Bool {
+        guard deltaE.isFinite else { return false }
+        let gate = effectiveVisualLoupeGate(for: thresholdDeltaE)
+        return deltaE >= gate && deltaE >= 0.1
+    }
+
     public static func loupeVerdict(deltaE: Double, thresholdDeltaE: Double) -> String {
+        guard deltaE.isFinite else { return "Exact match" }
         if deltaE < 0.1 {
             return "Exact match"
         }
-        if deltaE < max(thresholdDeltaE, 2.3) {
+        let gate = effectiveVisualLoupeGate(for: thresholdDeltaE)
+        if deltaE < gate {
             return "Barely noticeable"
         }
         if deltaE < 15.0 {
@@ -112,7 +138,7 @@ public enum HumanTelemetryFormatter {
         }
         let shiftText = shiftDescription(dx: m.estimatedShiftX ?? 0, dy: m.estimatedShiftY ?? 0)
         let colorDE = m.effectiveColorDriftDeltaE
-        let colorChanged = colorDE >= 3.0 || (m.tokenNameA != nil && m.tokenNameB != nil && m.tokenNameA != m.tokenNameB)
+        let colorChanged = colorDE >= 3.0
         let textChanged = !(m.ocrDiffSummary?.isEmpty ?? true)
 
         if let shiftText, colorChanged {

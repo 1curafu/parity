@@ -43,7 +43,7 @@ struct WelcomeOverlayView: View {
                         defaultTab: 2,
                         label: isEng ? "Reference A" : "Original A",
                         title: isEng ? "Choose Design…" : "Choose Original…",
-                        subtitle: isEng ? "Figma frame, PNG, HTML, or MP4" : "Image, screenshot, webpage, or video",
+                        subtitle: isEng ? "Figma frame, PNG, HTML, or MP4" : "Image, photo, screenshot, webpage, or video",
                         shortcut: "⌘O",
                         pasteShortcut: "⌘V",
                         accent: ParityTheme.refAccent,
@@ -56,10 +56,10 @@ struct WelcomeOverlayView: View {
 
                     splitDropHalf(
                         slot: .build,
-                        defaultTab: 0,
+                        defaultTab: isEng ? 0 : 2,
                         label: isEng ? "Build B" : "Updated B",
                         title: isEng ? "Connect Build…" : "Choose Updated…",
-                        subtitle: isEng ? "Live window, iOS Simulator, or URL" : "Live window, webpage, image, or video",
+                        subtitle: isEng ? "Live window, iOS Simulator, or URL" : "Image, photo, screenshot, webpage, or video",
                         shortcut: "⇧⌘O",
                         pasteShortcut: "⇧⌘V",
                         accent: ParityTheme.buildAccent,
@@ -110,7 +110,7 @@ struct WelcomeOverlayView: View {
                     Button {
                         viewModel.openSessionWithPanel()
                     } label: {
-                        Text("Open Session…")
+                        Text(isEng ? "Open Session…" : "Open Saved…")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(ParityTheme.textPrimary)
                             .padding(.horizontal, 16)

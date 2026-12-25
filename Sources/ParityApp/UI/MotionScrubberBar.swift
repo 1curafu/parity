@@ -163,6 +163,7 @@ struct MotionScrubberBar: View {
                 }
 
                 // Live record toggle
+                let hasLiveSource = viewModel.sourceA.kind.isLiveStream || viewModel.sourceB.kind.isLiveStream
                 Button {
                     viewModel.toggleLiveRecording()
                 } label: {
@@ -180,6 +181,7 @@ struct MotionScrubberBar: View {
                     .background(viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.subtleFill)
                     .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 5.5).strokeBorder(ParityTheme.hairline, lineWidth: viewModel.isRecordingLive ? 0 : 0.5))
+                    .opacity((hasLiveSource || viewModel.isRecordingLive) ? 1.0 : 0.45)
                     .animation(ParityMotion.micro, value: viewModel.isRecordingLive)
                 }
                 .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5.5, accent: ParityTheme.statusBad, scaleAmount: 0.95, allowOuterRecoil: false))
@@ -196,7 +198,9 @@ struct MotionScrubberBar: View {
                     }
                 }
                 .accessibilityLabel(viewModel.isRecordingLive ? "Stop Live Recording" : "Record Live Motion Buffer")
-                .help("Record Live Motion Buffer (R)")
+                .help((hasLiveSource || viewModel.isRecordingLive)
+                    ? "Record Live Motion Buffer (R)"
+                    : "Connect a live window first to record motion")
             }
 
             if !viewModel.timeline.hasFrames && !viewModel.isRecordingLive {
@@ -204,7 +208,9 @@ struct MotionScrubberBar: View {
                     Image(systemName: "film")
                         .font(.system(size: 10.5))
                         .foregroundStyle(ParityTheme.textTertiary)
-                    Text("Drop MP4, MOV, or animated GIF — or attach a Live Window and press Rec to capture a motion buffer.")
+                    Text(viewModel.isEngineerMode
+                         ? "Drop MP4, MOV, or animated GIF — or attach a Live Window and press Rec to capture a motion buffer."
+                         : "Drop MP4, MOV, or animated GIF — or choose a live window and press Rec to capture motion.")
                         .font(.system(size: 11))
                         .foregroundStyle(ParityTheme.textSecondary)
                         .lineLimit(1)
@@ -242,10 +248,12 @@ struct MotionScrubberBar: View {
             let w = max(1, geo.size.width)
             let progress = CGFloat(viewModel.timeline.currentFrame) / CGFloat(maxIdx)
             let playheadX = progress * w
-            let shiftFraction = CGFloat(-viewModel.timeline.frameOffsetB) / CGFloat(maxIdx)
+            let shiftFraction = viewModel.isEngineerMode
+                ? CGFloat(-viewModel.timeline.frameOffsetB) / CGFloat(maxIdx)
+                : 0
 
             ZStack(alignment: .leading) {
-                if viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil {
+                if viewModel.isEngineerMode && (viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil) {
                     let s = CGFloat(viewModel.timeline.loopStart ?? 0) / CGFloat(maxIdx)
                     let e = CGFloat(viewModel.timeline.loopEnd ?? maxIdx) / CGFloat(maxIdx)
                     RoundedRectangle(cornerRadius: 4, style: .continuous)

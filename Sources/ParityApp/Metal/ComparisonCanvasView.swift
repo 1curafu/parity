@@ -173,12 +173,16 @@ struct ComparisonCanvasView: NSViewRepresentable {
             case "2": viewModel.flickerEnabled = false; viewModel.mode = .onionSkin; return true
             case "3": viewModel.flickerEnabled = false; viewModel.mode = .diffHeatmap; return true
             case "4": viewModel.flickerEnabled = false; viewModel.mode = .sideBySide; return true
-            case "f": viewModel.flickerEnabled.toggle(); return true
+            case "f":
+                guard viewModel.isEngineerMode else { return false }
+                viewModel.flickerEnabled.toggle(); return true
             case "h": viewModel.toggleSplitOrientation(); return true
             case "z": viewModel.loupeEnabled.toggle(); return true
             case "a": viewModel.isAnnotating.toggle(); return true
             case "m": viewModel.isMeasuring.toggle(); return true
-            case "g": viewModel.isMasking.toggle(); return true
+            case "g":
+                guard viewModel.isEngineerMode else { return false }
+                viewModel.isMasking.toggle(); return true
             case "x": viewModel.swapSources(); return true
             case "v":
                 viewModel.showOverlays.toggle()
@@ -187,9 +191,15 @@ struct ComparisonCanvasView: NSViewRepresentable {
             case "0": viewModel.resetView(); return true
             case ",": viewModel.stepFrame(by: -1); return true
             case ".": viewModel.stepFrame(by: 1); return true
-            case "i": viewModel.setLoopIn(); return true
-            case "o": viewModel.setLoopOut(); return true
-            case "l": viewModel.clearLoopRange(); return true
+            case "i":
+                guard viewModel.isEngineerMode else { return false }
+                viewModel.setLoopIn(); return true
+            case "o":
+                guard viewModel.isEngineerMode else { return false }
+                viewModel.setLoopOut(); return true
+            case "l":
+                guard viewModel.isEngineerMode else { return false }
+                viewModel.clearLoopRange(); return true
             case "r": viewModel.toggleLiveRecording(); return true
             default: return false
             }
@@ -422,33 +432,43 @@ struct ComparisonCanvasView: NSViewRepresentable {
                 let colA = viewModel.bufferA?.sampleNormalized(u: rawA.x, v: rawA.y)
                 let colB = viewModel.bufferB?.sampleNormalized(u: rawB.x, v: rawB.y)
 
+                let labelA = viewModel.isEngineerMode ? "Reference A" : "Original"
+                let labelB = viewModel.isEngineerMode ? "Build B" : "Updated"
                 if let colA {
-                    let item = NSMenuItem(title: "Copy Reference A Color (\(colA.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
+                    let item = NSMenuItem(title: "Copy \(labelA) Color (\(colA.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
                     item.target = self
                     item.representedObject = colA.displayHex
                     menu.addItem(item)
                 }
                 if let colB {
-                    let item = NSMenuItem(title: "Copy Build B Color (\(colB.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
+                    let item = NSMenuItem(title: "Copy \(labelB) Color (\(colB.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
                     item.target = self
                     item.representedObject = colB.displayHex
                     menu.addItem(item)
                 }
-                let coordsStr = "\(px), \(py) px"
-                let coordItem = NSMenuItem(title: "Copy Coordinates (\(coordsStr))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
-                coordItem.target = self
-                coordItem.representedObject = coordsStr
-                menu.addItem(coordItem)
+                if viewModel.isEngineerMode {
+                    let coordsStr = "\(px), \(py) px"
+                    let coordItem = NSMenuItem(title: "Copy Coordinates (\(coordsStr))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
+                    coordItem.target = self
+                    coordItem.representedObject = coordsStr
+                    menu.addItem(coordItem)
+                }
                 menu.addItem(.separator())
             }
 
-            let annotate = NSMenuItem(title: "Annotate Defect Box (A)", action: #selector(toggleAnnotateAction), keyEquivalent: "")
+            let annotate = NSMenuItem(
+                title: viewModel.isEngineerMode ? "Annotate Defect Box (A)" : "Highlight Difference (A)",
+                action: #selector(toggleAnnotateAction),
+                keyEquivalent: ""
+            )
             annotate.target = self
             menu.addItem(annotate)
 
-            let mask = NSMenuItem(title: "Add Ignore Mask (G)", action: #selector(toggleMaskAction), keyEquivalent: "")
-            mask.target = self
-            menu.addItem(mask)
+            if viewModel.isEngineerMode {
+                let mask = NSMenuItem(title: "Add Ignore Mask (G)", action: #selector(toggleMaskAction), keyEquivalent: "")
+                mask.target = self
+                menu.addItem(mask)
+            }
 
             let fit = NSMenuItem(title: "Reset Zoom & Pan (0)", action: #selector(resetViewAction), keyEquivalent: "")
             fit.target = self

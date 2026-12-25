@@ -9,13 +9,32 @@ struct SourcePickerSheet: View {
     @Namespace private var pickerTabNS
     @Namespace private var schemeNS
 
-    @State private var selectedTab: PickerTab = .liveWindow
-    @State private var urlInput: String = "http://localhost:3000"
+    @State private var selectedTab: PickerTab
+    @State private var urlInput: String
     @State private var figmaURLInput: String = ""
     @State private var figmaScale: Double = 2.0
     @State private var selectedPreset: DevicePreset = .iphonePro
     @State private var autoTrimWindow: Bool = true
     @State private var searchQuery: String = ""
+
+    init(viewModel: ParityViewModel, slot: SourceSlot) {
+        self.viewModel = viewModel
+        self.slot = slot
+        let initialTab: PickerTab = {
+            if let preferred = viewModel.preferredPickerTab {
+                switch preferred {
+                case 0: return .liveWindow
+                case 1: return .webURL
+                case 2: return .file
+                case 3: return .figma
+                default: break
+                }
+            }
+            return viewModel.isEngineerMode ? .liveWindow : .file
+        }()
+        _selectedTab = State(initialValue: initialTab)
+        _urlInput = State(initialValue: viewModel.isEngineerMode ? "http://localhost:3000" : "")
+    }
 
     private let quickLocalURLs = [
         "http://localhost:3000",
@@ -32,6 +51,26 @@ struct SourcePickerSheet: View {
         var id: String { rawValue }
     }
 
+    private var orderedTabs: [PickerTab] {
+        viewModel.isEngineerMode
+            ? [.liveWindow, .webURL, .figma, .file]
+            : [.file, .webURL, .liveWindow, .figma]
+    }
+
+    private func tabTitle(_ tab: PickerTab) -> String {
+        if !viewModel.isEngineerMode && tab == .webURL {
+            return "Webpage"
+        }
+        return tab.rawValue
+    }
+
+    private var sheetSlotTitle: String {
+        if viewModel.isEngineerMode {
+            return "Choose \(slot.label)"
+        }
+        return slot == .reference ? "Choose Original (A)" : "Choose Updated (B)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -39,7 +78,7 @@ struct SourcePickerSheet: View {
                     Circle()
                         .fill(slot == .reference ? ParityTheme.refAccent : ParityTheme.buildAccent)
                         .frame(width: 7, height: 7)
-                    Text("Choose \(slot.label)")
+                    Text(sheetSlotTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(ParityTheme.textPrimary)
                 }
@@ -47,7 +86,7 @@ struct SourcePickerSheet: View {
                 Spacer()
 
                 HStack(spacing: 2) {
-                    ForEach(PickerTab.allCases) { tab in
+                    ForEach(orderedTabs) { tab in
                         let active = selectedTab == tab
                         Button {
                             withAnimation(ParityMotion.tab) {
@@ -55,7 +94,7 @@ struct SourcePickerSheet: View {
                                 viewModel.pickerErrorMessage = nil
                             }
                         } label: {
-                            Text(tab.rawValue)
+                            Text(tabTitle(tab))
                                 .font(.system(size: 11.5, weight: active ? .medium : .regular))
                                 .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                                 .padding(.horizontal, 12)
@@ -148,20 +187,18 @@ struct SourcePickerSheet: View {
         .frame(width: 580, height: 500)
         .onAppear {
             viewModel.pickerErrorMessage = nil
-            if let preferred = viewModel.preferredPickerTab {
-                switch preferred {
-                case 0: selectedTab = .liveWindow
-                case 1: selectedTab = .webURL
-                case 2: selectedTab = .file
-                case 3: selectedTab = .figma
-                default: break
-                }
-                viewModel.preferredPickerTab = nil
+            viewModel.preferredPickerTab = nil
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .liveWindow && viewModel.availableWindows.isEmpty {
+                Task { await viewModel.refreshWindows() }
             }
         }
         .task {
             selectedPreset = viewModel.devicePreset
-            await viewModel.refreshWindows()
+            if viewModel.isEngineerMode || selectedTab == .liveWindow {
+                await viewModel.refreshWindows()
+            }
         }
     }
 
@@ -172,7 +209,10 @@ struct SourcePickerSheet: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(ParityTheme.textTertiary)
-                    TextField("Filter Simulator, Browser, Xcode, Figma…", text: $searchQuery)
+                    TextField(
+                        viewModel.isEngineerMode ? "Filter Simulator, Browser, Xcode, Figma…" : "Search open apps & windows…",
+                        text: $searchQuery
+                    )
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                     if !searchQuery.isEmpty {
@@ -191,29 +231,31 @@ struct SourcePickerSheet: View {
                 .background(ParityTheme.subtleFill)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
-                Toggle("Auto-Trim", isOn: $autoTrimWindow)
+                Toggle(viewModel.isEngineerMode ? "Auto-Trim" : "Crop window border", isOn: $autoTrimWindow)
                     .font(.system(size: 11.5))
                     .foregroundStyle(ParityTheme.textSecondary)
                     .toggleStyle(.checkbox)
 
-                Button {
-                    Task { await viewModel.captureBootedSimulator(for: slot) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "iphone")
-                            .font(.system(size: 10.5))
-                        Text("Sim Screen")
-                            .font(.system(size: 11, weight: .medium))
+                if viewModel.isEngineerMode {
+                    Button {
+                        Task { await viewModel.captureBootedSimulator(for: slot) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "iphone")
+                                .font(.system(size: 10.5))
+                            Text("Sim Screen")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(ParityTheme.hoverBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
-                    .foregroundStyle(ParityTheme.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(ParityTheme.hoverBG)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: ParityTheme.refAccent, scaleAmount: 0.94))
+                    .help("Capture clean, bezel-free screenshot from the booted iOS Simulator (xcrun simctl)")
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 6, accent: ParityTheme.refAccent, scaleAmount: 0.94))
-                .help("Capture clean, bezel-free screenshot from the booted iOS Simulator (xcrun simctl)")
 
                 Button {
                     Task { await viewModel.refreshWindows() }
@@ -427,10 +469,10 @@ struct SourcePickerSheet: View {
     private var webURLTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("URL")
+                Text(viewModel.isEngineerMode ? "URL" : "Webpage Address")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ParityTheme.textSecondary)
-                TextField("http://localhost:3000", text: $urlInput)
+                TextField(viewModel.isEngineerMode ? "http://localhost:3000" : "https://example.com", text: $urlInput)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5, design: .monospaced))
                     .padding(9)
@@ -441,22 +483,24 @@ struct SourcePickerSheet: View {
                         submitWebCapture()
                     }
 
-                HStack(spacing: 5) {
-                    ForEach(quickLocalURLs, id: \.self) { quick in
-                        let label = quick.replacingOccurrences(of: "http://", with: "")
-                        Button {
-                            urlInput = quick
-                        } label: {
-                            Text(label)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(urlInput == quick ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(urlInput == quick ? ParityTheme.activePillBG : ParityTheme.subtleFill)
-                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                if viewModel.isEngineerMode {
+                    HStack(spacing: 5) {
+                        ForEach(quickLocalURLs, id: \.self) { quick in
+                            let label = quick.replacingOccurrences(of: "http://", with: "")
+                            Button {
+                                urlInput = quick
+                            } label: {
+                                Text(label)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(urlInput == quick ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(urlInput == quick ? ParityTheme.activePillBG : ParityTheme.subtleFill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, scaleAmount: 0.96))
                         }
-                        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 5, scaleAmount: 0.96))
                     }
                 }
             }
@@ -569,10 +613,12 @@ struct SourcePickerSheet: View {
                     .foregroundStyle(ParityTheme.textSecondary)
                     .toggleStyle(.checkbox)
 
-                Toggle("Reduced motion", isOn: $viewModel.emulateReducedMotion)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(ParityTheme.textSecondary)
-                    .toggleStyle(.checkbox)
+                if viewModel.isEngineerMode {
+                    Toggle("Reduced motion", isOn: $viewModel.emulateReducedMotion)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ParityTheme.textSecondary)
+                        .toggleStyle(.checkbox)
+                }
 
                 Spacer()
 
@@ -712,10 +758,14 @@ struct SourcePickerSheet: View {
     private var localFileTab: some View {
         VStack(spacing: 14) {
             Spacer()
-            Text("Image, HTML prototype, animated GIF, or MP4/MOV video")
+            Text(viewModel.isEngineerMode
+                 ? "Image, HTML prototype, animated GIF, or MP4/MOV video"
+                 : "Image, photo, screenshot, webpage file, GIF, or video")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(ParityTheme.textPrimary)
-            Text("Drag & drop files, browser URLs, or images directly onto the left (A) or right (B) half of the canvas anytime.")
+            Text(viewModel.isEngineerMode
+                 ? "Drag & drop files, browser URLs, or images directly onto the left (A) or right (B) half of the canvas anytime."
+                 : "Drag & drop files or images directly onto the left (Original) or right (Updated) side of the window anytime.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(ParityTheme.textSecondary)
                 .multilineTextAlignment(.center)

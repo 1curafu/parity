@@ -341,16 +341,18 @@ public enum AIPromptExporter {
     }
 
     /// Generates a truly standalone interactive HTML report (inline base64 images, direct Split drag,
-    /// Onion, Heatmap, Side-by-Side, wheel/button Zoom & Pan, Light/Dark toggle, per-defect A/B crops,
-    /// and file://-safe 1-click AI prompt copy).
+    /// Overlay/Onion, Diff/Heatmap, Side-by-Side, wheel/button Zoom & Pan, Light/Dark toggle, per-defect A/B crops,
+    /// and optional Engineer AI prompt copy).
     public static func renderInteractiveHTML(
         _ context: DiffExportContext,
         markdownPrompt: String,
         embeddedReferencePNG: Data? = nil,
         embeddedBuildPNG: Data? = nil,
         embeddedHeatmapPNG: Data? = nil,
-        embeddedCrops: [UUID: (a: Data?, b: Data?)] = [:]
+        embeddedCrops: [UUID: (a: Data?, b: Data?)] = [:],
+        workspaceMode: WorkspaceMode = .engineer
     ) -> String {
+        let isEng = workspaceMode.isEngineer
         let refSize = context.sourceA.pixelSize.isEmpty ? context.globalSummary.sizeA : context.sourceA.pixelSize
         let contentSize = context.transform.contentPixelSize(referenceSize: refSize)
 
@@ -373,27 +375,41 @@ public enum AIPromptExporter {
             case .motion: "#7C3AED"
             case .copy: "#059669"
             }
-            let shiftBadge = item.metrics?.compactShiftBadge.map { "<span class=\"chip warn\">\(escapeHTML($0))</span>" } ?? ""
-            let radiusBadge = item.metrics?.formattedCornerRadiusDiff.map { "<span class=\"chip\">R \(escapeHTML($0))</span>" } ?? ""
-            let tokenBadge: String = {
-                guard let m = item.metrics, let tA = m.tokenNameA, let tB = m.tokenNameB, tA != tB else { return "" }
-                return "<span class=\"chip\">\(escapeHTML(tA)) → \(escapeHTML(tB))</span>"
-            }()
-            let wcagBadge: String = {
-                guard let m = item.metrics, m.hasSignificantContrastChange, let cA = m.contrastRatioA, let cB = m.contrastRatioB else { return "" }
-                let apcaPart: String = {
-                    guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
-                    return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
-                }()
-                return String(format: "<span class=\"chip\">WCAG %.1f→%.1f%@</span>", cA, cB, apcaPart)
-            }()
-            let matchBadge = item.metrics.map { String(format: "<span class=\"chip\">%.0f%% · ΔE %.1f</span>", $0.matchPercentage, $0.meanDeltaE) } ?? ""
             let cropHTML: String = {
                 guard let pair = embeddedCrops[item.id], (pair.a != nil || pair.b != nil) else { return "" }
-                let thumbA = pair.a.map { "<div class=\"thumb\"><span>A</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"A\"/></div>" } ?? ""
-                let thumbB = pair.b.map { "<div class=\"thumb\"><span>B</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"B\"/></div>" } ?? ""
+                let labelA = isEng ? "A" : "Before"
+                let labelB = isEng ? "B" : "After"
+                let thumbA = pair.a.map { "<div class=\"thumb\"><span>\(labelA)</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"\(labelA)\"/></div>" } ?? ""
+                let thumbB = pair.b.map { "<div class=\"thumb\"><span>\(labelB)</span><img src=\"data:image/png;base64,\($0.base64EncodedString())\" alt=\"\(labelB)\"/></div>" } ?? ""
                 return "<div class=\"crops\">\(thumbA)\(thumbB)</div>"
             }()
+
+            let metaHTML: String
+            if isEng {
+                let shiftBadge = item.metrics?.compactShiftBadge.map { "<span class=\"chip warn\">\(escapeHTML($0))</span>" } ?? ""
+                let radiusBadge = item.metrics?.formattedCornerRadiusDiff.map { "<span class=\"chip\">R \(escapeHTML($0))</span>" } ?? ""
+                let tokenBadge: String = {
+                    guard let m = item.metrics, let tA = m.tokenNameA, let tB = m.tokenNameB, tA != tB else { return "" }
+                    return "<span class=\"chip\">\(escapeHTML(tA)) → \(escapeHTML(tB))</span>"
+                }()
+                let wcagBadge: String = {
+                    guard let m = item.metrics, m.hasSignificantContrastChange, let cA = m.contrastRatioA, let cB = m.contrastRatioB else { return "" }
+                    let apcaPart: String = {
+                        guard let lcA = m.apcaContrastA, let lcB = m.apcaContrastB else { return "" }
+                        return String(format: " · Lc %+.0f→%+.0f", lcA, lcB)
+                    }()
+                    return String(format: "<span class=\"chip\">WCAG %.1f→%.1f%@</span>", cA, cB, apcaPart)
+                }()
+                let matchBadge = item.metrics.map { String(format: "<span class=\"chip\">%.0f%% · ΔE %.1f</span>", $0.matchPercentage, $0.meanDeltaE) } ?? ""
+                metaHTML = "<div class=\"meta\">\(shiftBadge)\(radiusBadge)\(tokenBadge)\(wcagBadge)\(matchBadge)<span class=\"coords\">\(escapeHTML(pr.formatted))</span></div>"
+            } else {
+                let chips = item.metrics.map { HumanTelemetryFormatter.detailChips(for: $0) } ?? []
+                let chipSpans = chips.map { "<span class=\"chip\">\(escapeHTML($0))</span>" }.joined()
+                metaHTML = chipSpans.isEmpty ? "" : "<div class=\"meta\">\(chipSpans)</div>"
+            }
+            let noteHTML = item.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? ""
+                : "<p class=\"note\">\(escapeHTML(item.note))</p>"
             defectCards += """
             <div class="card" data-idx="\(item.index)" onclick="highlightBox(this,\(item.rect.x),\(item.rect.y),\(item.rect.width),\(item.rect.height))">
               <div class="card-head">
@@ -401,19 +417,37 @@ public enum AIPromptExporter {
                 <span class="title">\(escapeHTML(item.title))</span>
               </div>
               \(cropHTML)
-              <div class="meta">\(shiftBadge)\(radiusBadge)\(tokenBadge)\(wcagBadge)\(matchBadge)<span class="coords">\(escapeHTML(pr.formatted))</span></div>
-              <p class="note">\(escapeHTML(item.note))</p>
+              \(metaHTML)
+              \(noteHTML)
             </div>
             """
         }
         if defectCards.isEmpty {
-            defectCards = "<p class=\"empty\">No visual defects detected above ΔE \(String(format: "%.1f", context.thresholdDeltaE)).</p>"
+            defectCards = isEng
+                ? "<p class=\"empty\">No visual defects detected above ΔE \(String(format: "%.1f", context.thresholdDeltaE)).</p>"
+                : "<p class=\"empty\">No notable visual differences detected.</p>"
         }
 
         let escapedPrompt = escapeHTML(markdownPrompt)
-        let matchText = String(format: "%.2f%%", context.globalSummary.matchPercentage)
+        let matchText = isEng
+            ? String(format: "%.2f%%", context.globalSummary.matchPercentage)
+            : HumanTelemetryFormatter.formattedVisualMatchPercentage(context.globalSummary.matchPercentage)
         let meanDE = String(format: "%.2f", context.globalSummary.meanDeltaE)
         let ssimText = String(format: "%.3f", context.globalSummary.ssim)
+        let statTitle = isEng ? "PARITY MATCH" : "VISUAL MATCH"
+        let statRightHTML = isEng
+            ? "<div class=\"sub\">Mean ΔE \(meanDE)<br/>MSSIM \(ssimText)</div>"
+            : "<div class=\"sub\">\(escapeHTML(HumanTelemetryFormatter.matchStatusLine(matchPercentage: context.globalSummary.matchPercentage, defectCount: context.annotations.count)))</div>"
+        let headerCTAHTML = isEng ? "<button class=\"cta\" onclick=\"copyPrompt(this)\">Copy AI Diff Prompt</button>" : ""
+        let promptDataHTML = isEng ? "<textarea id=\"promptData\" style=\"position:fixed;left:-9999px;top:0\">\(escapedPrompt)</textarea>" : ""
+        let pageTitle = isEng
+            ? "Parity Diff Report · \(escapeHTML(context.sourceA.displayName)) vs \(escapeHTML(context.sourceB.displayName))"
+            : "Parity Visual Report · \(escapeHTML(context.sourceA.displayName)) vs \(escapeHTML(context.sourceB.displayName))"
+        let brandTitle = isEng ? "Parity Report" : "Parity Visual Report"
+        let tabOnionLabel = isEng ? "Onion (2)" : "Overlay (2)"
+        let tabDiffLabel = isEng ? "Heatmap (3)" : "Differences (3)"
+        let sbsLabelA = isEng ? "A · Reference" : "A · Original"
+        let sbsLabelB = isEng ? "B · Build" : "B · Updated"
 
         return """
         <!doctype html>
@@ -421,7 +455,7 @@ public enum AIPromptExporter {
         <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1" />
-        <title>Parity Diff Report · \(escapeHTML(context.sourceA.displayName)) vs \(escapeHTML(context.sourceB.displayName))</title>
+        <title>\(pageTitle)</title>
         <style>
           :root { --bg:#0d0e10; --chrome:#121315; --panel:#151618; --card:#1a1c20; --border:rgba(255,255,255,.10); --txt:#f3f4f6; --mut:#90949e; --a:#60a5fa; --b:#f59e0b; --chip:rgba(255,255,255,.07); --pill-bg:rgba(20,21,24,.92); --cta-bg:#f3f4f6; --cta-fg:#0d0e10; --tab-act:rgba(255,255,255,.12); --curtain:rgba(255,255,255,.92); }
           [data-theme="light"] { --bg:#f2f3f6; --chrome:#ffffff; --panel:#f8f9fb; --card:#ffffff; --border:rgba(15,23,42,.11); --txt:#111318; --mut:#5b6170; --a:#2563eb; --b:#d97706; --chip:rgba(15,23,42,.06); --pill-bg:rgba(255,255,255,.94); --cta-bg:#111318; --cta-fg:#ffffff; --tab-act:rgba(15,23,42,.09); --curtain:rgba(15,23,42,.88); }
@@ -479,29 +513,29 @@ public enum AIPromptExporter {
         </head>
         <body>
         <header>
-          <div class="brand"><span class="bars"><span style="background:var(--a)"></span><span style="background:var(--b)"></span></span>Parity Report</div>
+          <div class="brand"><span class="bars"><span style="background:var(--a)"></span><span style="background:var(--b)"></span></span>\(brandTitle)</div>
           <div class="tabs">
             <button id="tab-split" class="active" onclick="setMode('split')">Split (1)</button>
-            <button id="tab-onion" onclick="setMode('onion')">Onion (2)</button>
-            <button id="tab-diff" onclick="setMode('diff')">Heatmap (3)</button>
+            <button id="tab-onion" onclick="setMode('onion')">\(tabOnionLabel)</button>
+            <button id="tab-diff" onclick="setMode('diff')">\(tabDiffLabel)</button>
             <button id="tab-sbs" onclick="setMode('sbs')">Side-by-Side (4)</button>
           </div>
           <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Toggle Light / Dark theme (T)">Light</button>
-          <button class="cta" onclick="copyPrompt(this)">Copy AI Diff Prompt</button>
+          \(headerCTAHTML)
         </header>
         <div class="main">
           <div class="stage" id="stage">
             <div class="zoom-wrap" id="zoomWrap">
               <div class="frame" id="frame">
-                <img id="imgB" src="\(srcB)" alt="Build B" />
-                <img id="imgA" src="\(srcA)" alt="Reference A" />
-                <img id="imgDiff" src="\(srcDiff)" alt="Heatmap" />
+                <img id="imgB" src="\(srcB)" alt="\(sbsLabelB)" />
+                <img id="imgA" src="\(srcA)" alt="\(sbsLabelA)" />
+                <img id="imgDiff" src="\(srcDiff)" alt="\(tabDiffLabel)" />
                 <div id="curtain"></div>
                 <div id="box"></div>
               </div>
               <div id="sbsWrap">
-                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--a)">A · Reference</span><img src="\(srcA)" alt="Reference A" /></div>
-                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--b)">B · Build</span><img src="\(srcB)" alt="Build B" /></div>
+                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--a)">\(sbsLabelA)</span><img src="\(srcA)" alt="\(sbsLabelA)" /></div>
+                <div class="sbs-pane"><span class="sbs-lbl" style="color:var(--b)">\(sbsLabelB)</span><img src="\(srcB)" alt="\(sbsLabelB)" /></div>
               </div>
             </div>
             <div class="hud-bottom">
@@ -520,14 +554,14 @@ public enum AIPromptExporter {
           </div>
           <aside>
             <div class="stat">
-              <div><div style="font:600 9px ui-monospace,monospace;color:var(--mut)">PARITY MATCH</div><div class="pct">\(matchText)</div></div>
-              <div class="sub">Mean ΔE \(meanDE)<br/>MSSIM \(ssimText)</div>
+              <div><div style="font:600 9px ui-monospace,monospace;color:var(--mut)">\(statTitle)</div><div class="pct">\(matchText)</div></div>
+              \(statRightHTML)
             </div>
             \(defectCards)
             <div class="hint">Drag to scrub · Wheel/± zoom · Keys 1-4 · T theme · 0 fit</div>
           </aside>
         </div>
-        <textarea id="promptData" style="position:fixed;left:-9999px;top:0">\(escapedPrompt)</textarea>
+        \(promptDataHTML)
         <script>
         let mode = 'split', activeCard = null, draggingSplit = false, panning = false;
         let zoom = 1, panX = 0, panY = 0, lastX = 0, lastY = 0;
@@ -553,7 +587,7 @@ public enum AIPromptExporter {
           frame.style.display = (m === 'sbs') ? 'none' : 'block';
           sbsWrap.style.display = (m === 'sbs') ? 'flex' : 'none';
           if (m === 'split') { d.style.display='none'; a.style.opacity='1'; c.style.display='block'; bar.style.visibility='visible'; lbl.textContent='Split A ↔ B'; updateSlider(slider.value); }
-          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; bar.style.visibility='visible'; lbl.textContent='Onion Opacity'; updateSlider(slider.value); }
+          else if (m === 'onion') { d.style.display='none'; a.style.clipPath='none'; c.style.display='none'; bar.style.visibility='visible'; lbl.textContent='\(isEng ? "Onion Opacity" : "Overlay Opacity")'; updateSlider(slider.value); }
           else { d.style.display=(m === 'diff' ? 'block' : 'none'); c.style.display='none'; bar.style.visibility='hidden'; }
           applyTransform();
         }
@@ -610,6 +644,7 @@ public enum AIPromptExporter {
           document.documentElement.setAttribute('data-theme', isLight ? 'dark' : 'light');
           document.getElementById('themeBtn').textContent = isLight ? 'Light' : 'Dark';
         }
+        \(isEng ? """
         function copyPrompt(btn) {
           const area = document.getElementById('promptData');
           const finish = ok => { btn.textContent = ok ? 'Copied ✓' : 'Select & ⌘C'; setTimeout(() => btn.textContent = 'Copy AI Diff Prompt', 1800); };
@@ -623,6 +658,7 @@ public enum AIPromptExporter {
             fallback();
           }
         }
+        """ : "")
         window.addEventListener('keydown', e => {
           if (e.metaKey || e.ctrlKey || e.altKey) return;
           if (e.key === '1') setMode('split');
@@ -781,6 +817,64 @@ public enum AIPromptExporter {
             htmlURL: htmlURL,
             exportedFiles: exported
         )
+    }
+
+    /// Writes a single self-contained Visual Comparison HTML file (inline base64 images & crops,
+    /// plain-language verdicts, zero AI prompt or engineering jargon, zero folder clutter).
+    public static func writeStandaloneHTMLReport(
+        to fileURL: URL,
+        context: DiffExportContext,
+        reference: PixelBuffer?,
+        build: PixelBuffer?,
+        workspaceMode: WorkspaceMode = .visual
+    ) throws {
+        let refSize = reference?.size ?? build?.size ?? context.globalSummary.sizeA
+        let fullRefPNG: Data? = reference.flatMap { ref in
+            let aligned = context.transform.trimA != .zero
+                ? (ref.extractAlignedRegion(rect: NormalizedRect(x: 0, y: 0, width: 1, height: 1), slot: .reference, referenceSize: refSize, transform: context.transform) ?? ref)
+                : ref
+            return aligned.encodePNG()
+        }
+        let fullBuildPNG: Data? = build.flatMap { b in
+            let aligned = (context.transform.trimB != .zero || context.transform.buildOffsetPixels != .zero || abs(context.transform.buildScale - 1.0) > 1e-4)
+                ? (b.extractAlignedRegion(rect: NormalizedRect(x: 0, y: 0, width: 1, height: 1), slot: .build, referenceSize: refSize, transform: context.transform) ?? b)
+                : b
+            return aligned.encodePNG()
+        }
+        let fullHeatmapPNG: Data? = {
+            guard let reference, let build else { return nil }
+            return DiffAnalyzer.renderHeatmapBuffer(
+                reference: reference,
+                build: build,
+                thresholdDeltaE: context.thresholdDeltaE,
+                amplification: context.diffAmplification,
+                transform: context.transform,
+                ignoreRegions: context.ignoreRegions,
+                ignoreAntialiasing: context.ignoreAntialiasing,
+                useCIEDE2000: context.useCIEDE2000
+            ).encodePNG()
+        }()
+
+        var embeddedCrops: [UUID: (a: Data?, b: Data?)] = [:]
+        for item in context.annotations.sorted(by: { $0.index < $1.index }) {
+            let cropA = reference?.extractAlignedRegion(rect: item.rect, slot: .reference, referenceSize: refSize, transform: context.transform)?.encodePNG()
+            let cropB = build?.extractAlignedRegion(rect: item.rect, slot: .build, referenceSize: refSize, transform: context.transform)?.encodePNG()
+            if cropA != nil || cropB != nil {
+                embeddedCrops[item.id] = (cropA, cropB)
+            }
+        }
+
+        let markdown = workspaceMode.isEngineer ? renderMarkdown(context, includeRelativeCropPaths: false) : ""
+        let html = renderInteractiveHTML(
+            context,
+            markdownPrompt: markdown,
+            embeddedReferencePNG: fullRefPNG,
+            embeddedBuildPNG: fullBuildPNG,
+            embeddedHeatmapPNG: fullHeatmapPNG,
+            embeddedCrops: embeddedCrops,
+            workspaceMode: workspaceMode
+        )
+        try html.write(to: fileURL, atomically: true, encoding: .utf8)
     }
 
     private static func cropPrefix(itemIndex: Int, ordinal: Int) -> String {

@@ -219,6 +219,21 @@ final class ParityViewModel {
             if !workspaceMode.isEngineer {
                 if isMasking { isMasking = false }
                 if flickerEnabled { flickerEnabled = false }
+                if defectSeverityFilter != nil { defectSeverityFilter = nil }
+                // Snap custom Engineer ΔE threshold to nearest Visual sensitivity preset so UI & engine stay 1:1.
+                let snapped = SensitivityPreset.nearest(for: diffThreshold).thresholdDeltaE
+                if abs(diffThreshold - snapped) > 0.01 {
+                    diffThreshold = snapped
+                }
+                // Clear Engineer-only timeline offset & A-B loop range when entering Visual mode.
+                if timeline.frameOffsetB != 0 || timeline.loopStart != nil || timeline.loopEnd != nil {
+                    timeline.frameOffsetB = 0
+                    timeline.loopStart = nil
+                    timeline.loopEnd = nil
+                    if timeline.hasFrames {
+                        applyCurrentTimelineFrame()
+                    }
+                }
             }
         }
     }
@@ -1046,9 +1061,13 @@ final class ParityViewModel {
                 self.inspectorTab = .issues
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                 if found.isEmpty {
-                    self.showToast("Auto-Scan: 0 defects above ΔE \(String(format: "%.1f", threshold))")
+                    self.showToast(self.isEngineerMode
+                        ? "Auto-Scan: 0 defects above ΔE \(String(format: "%.1f", threshold))"
+                        : "No visible differences found")
                 } else {
-                    self.showToast("Auto-Scan found \(found.count) defect cluster\(found.count == 1 ? "" : "s")")
+                    self.showToast(self.isEngineerMode
+                        ? "Auto-Scan found \(found.count) defect cluster\(found.count == 1 ? "" : "s")"
+                        : "Found \(found.count) visual difference\(found.count == 1 ? "" : "s")")
                 }
             }
 
@@ -1109,11 +1128,33 @@ final class ParityViewModel {
         transform.buildOffsetPixels = result.offsetPixels
         scheduleDiffAnalysis(overrideBuildOffset: result.offsetPixels)
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        showToast(String(
-            format: "Auto-aligned Build B (%+.0f, %+.0f) px",
-            result.offsetPixels.x,
-            result.offsetPixels.y
-        ))
+        if isEngineerMode {
+            showToast(String(
+                format: "Auto-aligned Build B (%+.0f, %+.0f) px",
+                result.offsetPixels.x,
+                result.offsetPixels.y
+            ))
+        } else if let shift = HumanTelemetryFormatter.shiftDescription(dx: Int(result.offsetPixels.x.rounded()), dy: Int(result.offsetPixels.y.rounded())) {
+            showToast("Aligned layers (\(shift.lowercased()))")
+        } else {
+            showToast("Layers are already aligned")
+        }
+    }
+
+    /// One-click Visual Mode helper scaling Updated (B) to match Original (A) dimensions cleanly.
+    func fitBuildToOriginalSize() {
+        guard let a = bufferA, let b = bufferB, a.width > 0, b.width > 0 else { return }
+        let ratioW = Double(a.width) / Double(b.width)
+        let ratioH = Double(a.height) / Double(b.height)
+        let targetScale = min(max((ratioW + ratioH) * 0.5, 0.5), 1.5)
+        recordUndoState(actionName: "Fit Size")
+        animateCamera(buildOffset: .zero, duration: 0.18)
+        transform.buildOffsetPixels = .zero
+        transform.buildScale = targetScale
+        syncRendererUniforms()
+        scheduleDiffAnalysis()
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        showToast("Fitted Updated (B) to Original (A) size")
     }
 
     // MARK: - Built-in Interactive Demo & Guided Tour
@@ -1158,7 +1199,9 @@ final class ParityViewModel {
                 isMasking = false
                 mode = .split
                 loupeEnabled = true
-                showToast("8× Pixel Loupe active · Move cursor over canvas (Z to toggle)")
+                showToast(isEngineerMode
+                    ? "8× Pixel Loupe active · Move cursor over canvas (Z to toggle)"
+                    : "Zoom Loupe active · Hover over the image to inspect details (Z to toggle)")
 
             case .motionPeak:
                 flickerEnabled = false
@@ -1245,7 +1288,7 @@ final class ParityViewModel {
 
         setStaticBuffer(finalA, for: .reference, reanalyze: false)
         setStaticBuffer(finalB, for: .build, reanalyze: false)
-        if tokenMap == nil {
+        if isEngineerMode && tokenMap == nil {
             tokenMap = DesignTokenMap.tailwindPreset
             tokenMapName = "Tailwind Preset"
         }
@@ -1267,7 +1310,9 @@ final class ParityViewModel {
 
         scheduleDiffAnalysis()
         scheduleTimelineCurveUpdate()
-        showToast("Loaded demo · Space for motion · ⌘E to copy AI diff")
+        showToast(isEngineerMode
+            ? "Loaded demo · Space for motion · ⌘E to copy AI diff"
+            : "Demo ready · Drag the divider or press Space for motion")
     }
 
     // MARK: - Smart Source Loading (Clipboard, Files, URLs, Live Windows)
@@ -1880,7 +1925,11 @@ final class ParityViewModel {
         if query["view"]?.lowercased() == "visual" {
             setWorkspaceMode(.visual, persist: false)
         } else {
+            let wasVisual = !isEngineerMode
             setWorkspaceMode(.engineer, persist: false)
+            if wasVisual {
+                showToast("Opened in Engineer Mode (CLI)")
+            }
         }
 
         if let tokensParam = query["tokens"] {
@@ -2246,10 +2295,9 @@ final class ParityViewModel {
             updateRenderingCadence()
         } else {
             guard sourceA.kind.isLiveStream || sourceB.kind.isLiveStream else {
-                showMotionBar.toggle()
-                if !timeline.hasFrames {
-                    showToast("Connect a Live Window or drop MP4/MOV/GIF files to inspect motion")
-                }
+                showToast(isEngineerMode
+                    ? "Attach a Live Window (⌘O / ⇧⌘O) to record a 120Hz motion buffer"
+                    : "Connect a live window first to record motion")
                 return
             }
             stopPlayback()
@@ -2258,7 +2306,9 @@ final class ParityViewModel {
             recordingStartTime = CFAbsoluteTimeGetCurrent()
             isRecordingLive = true
             showMotionBar = true
-            showToast("Recording motion buffer (up to 150 frames)… Press R to stop")
+            showToast(isEngineerMode
+                ? "Recording 120Hz motion buffer (up to 240 frames)… Press R to stop"
+                : "Recording live motion… Press R to stop")
         }
     }
 
@@ -2434,25 +2484,26 @@ final class ParityViewModel {
                 guard let self, self.bufferRevision == startRev,
                       let idx = self.annotations.firstIndex(where: { $0.id == itemID }) else { return }
                 self.annotations[idx].metrics = finalMetrics
-                if self.annotations[idx].note.isEmpty {
-                    let colorDE = finalMetrics.effectiveColorDriftDeltaE
-                    if let shiftText = finalMetrics.formattedShift {
-                        if colorDE >= 6.0 {
-                            self.annotations[idx].title = "Shifted & recolored (\(finalMetrics.compactShiftBadge ?? shiftText))"
-                            self.annotations[idx].note = String(format: "Shifted %@ · token %@ → %@ (%.0f%% match).", shiftText, finalMetrics.displayColorA.displayHex, finalMetrics.displayColorB.displayHex, finalMetrics.matchPercentage)
-                        } else {
-                            self.annotations[idx].severity = .spacing
-                            self.annotations[idx].title = "Offset (\(finalMetrics.compactShiftBadge ?? shiftText))"
-                            self.annotations[idx].note = String(format: "Shifted %@ relative to Reference A (%.0f%% match).", shiftText, finalMetrics.matchPercentage)
-                        }
-                    } else if let ocr = finalMetrics.ocrDiffSummary {
-                        self.annotations[idx].severity = .copy
-                        self.annotations[idx].title = "Copy mismatch"
-                        self.annotations[idx].note = "Text: \(ocr)"
-                    } else if colorDE >= 6.0 {
-                        self.annotations[idx].title = "Color / style drift #\(self.annotations[idx].index)"
-                        self.annotations[idx].note = String(format: "Token %@ → %@ (ΔE %.1f, %.0f%% match).", finalMetrics.displayColorA.displayHex, finalMetrics.displayColorB.displayHex, colorDE, finalMetrics.matchPercentage)
+                // Keep `note` strictly for user comments; only refine default auto-title from measured data.
+                let colorDE = finalMetrics.effectiveColorDriftDeltaE
+                if let shiftText = finalMetrics.formattedShift {
+                    if colorDE >= 6.0 {
+                        self.annotations[idx].title = self.isEngineerMode
+                            ? "Shifted & recolored (\(finalMetrics.compactShiftBadge ?? shiftText))"
+                            : "Shifted & recolored area"
+                    } else {
+                        self.annotations[idx].severity = .spacing
+                        self.annotations[idx].title = self.isEngineerMode
+                            ? "Offset (\(finalMetrics.compactShiftBadge ?? shiftText))"
+                            : "Position shifted"
                     }
+                } else if finalMetrics.ocrDiffSummary != nil {
+                    self.annotations[idx].severity = .copy
+                    self.annotations[idx].title = self.isEngineerMode ? "Copy mismatch" : "Text changed"
+                } else if colorDE >= 6.0 {
+                    self.annotations[idx].title = self.isEngineerMode
+                        ? "Color / style drift #\(self.annotations[idx].index)"
+                        : "Color changed #\(self.annotations[idx].index)"
                 }
             }
         }
@@ -2472,10 +2523,10 @@ final class ParityViewModel {
 
     func clearAllAnnotations() {
         guard !annotations.isEmpty else { return }
-        recordUndoState(actionName: "Clear Defects")
+        recordUndoState(actionName: isEngineerMode ? "Clear Defects" : "Clear Differences")
         annotations.removeAll()
         selectedAnnotationID = nil
-        showToast("Cleared all defects (⌘Z to undo)")
+        showToast(isEngineerMode ? "Cleared all defects (⌘Z to undo)" : "Cleared all differences (⌘Z to undo)")
     }
 
     func commitIgnoreRegion(rect: NormalizedRect) {
@@ -2585,6 +2636,42 @@ final class ParityViewModel {
         NSPasteboard.general.setString(markdown, forType: .string)
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         showToast("Copied Fix Prompt for #\(item.index) \(item.title)")
+    }
+
+    /// Exports a single self-contained Visual Comparison HTML file for non-technical sharing
+    /// (zero developer bundle folder, zero clipboard overwrite, zero AI/ΔE jargon).
+    func exportVisualReportWithSavePanel() {
+        let panel = NSSavePanel()
+        panel.title = "Export Visual Comparison Report"
+        panel.prompt = "Export Report"
+        panel.allowedContentTypes = [.html]
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "parity-visual-report-\(stamp).html"
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let ctx = makeExportContext()
+        let ref = bufferA
+        let build = bufferB
+
+        Task { @MainActor in
+            pushLoading(LoadingActivity(title: "Creating Visual Report", subtitle: "Self-contained interactive HTML"))
+            defer { popLoading() }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try AIPromptExporter.writeStandaloneHTMLReport(
+                        to: url,
+                        context: ctx,
+                        reference: ref,
+                        build: build,
+                        workspaceMode: .visual
+                    )
+                }.value
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                showToast("Saved \(url.lastPathComponent)")
+            } catch {
+                errorMessage = "Could not export report: \(error.localizedDescription)"
+            }
+        }
     }
 
     func exportBundleWithSavePanel() {
@@ -2860,10 +2947,10 @@ final class ParityViewModel {
                 diffThreshold = doc.diffThreshold
                 diffAmplification = doc.diffAmplification
                 flickerHz = doc.flickerHz
-                flickerEnabled = doc.flickerEnabled
+                flickerEnabled = isEngineerMode ? doc.flickerEnabled : false
                 ignoreAntialiasing = doc.ignoreAntialiasing
                 canvasBackdrop = doc.canvasBackdrop
-                colorBlindnessMode = doc.colorBlindnessMode
+                colorBlindnessMode = isEngineerMode ? doc.colorBlindnessMode : .none
                 annotations = doc.annotations
                 selectedAnnotationID = doc.annotations.first?.id
                 measurements = doc.measurements
@@ -2872,9 +2959,15 @@ final class ParityViewModel {
                 exportNotes = doc.notes
 
                 if timeline.hasFrames {
-                    if let offset = doc.timelineFrameOffsetB { timeline.frameOffsetB = offset }
-                    timeline.loopStart = doc.timelineLoopStart
-                    timeline.loopEnd = doc.timelineLoopEnd
+                    if isEngineerMode {
+                        if let offset = doc.timelineFrameOffsetB { timeline.frameOffsetB = offset }
+                        timeline.loopStart = doc.timelineLoopStart
+                        timeline.loopEnd = doc.timelineLoopEnd
+                    } else {
+                        timeline.frameOffsetB = 0
+                        timeline.loopStart = nil
+                        timeline.loopEnd = nil
+                    }
                     if let frame = doc.timelineCurrentFrame {
                         timeline.seek(to: frame)
                         applyCurrentTimelineFrame()
