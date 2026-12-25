@@ -60,13 +60,17 @@ enum AppVerificationRunner {
         viewModel.showLaunchScreen = false
         try await Task.sleep(for: .milliseconds(260))
 
-        // 1. Dark Mode Welcome (verify ZERO split line!)
+        // 1. Dark Mode Welcome (Engineer & Visual)
         viewModel.appearance = .dark
         viewModel.resolvedIsLightMode = false
         window.appearance = NSAppearance(named: .darkAqua)
         try await Task.sleep(for: .milliseconds(250))
         try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("01-welcome-dark.png"))
-        print("✓ Captured 01-welcome-dark.png")
+        viewModel.setWorkspaceMode(.visual, persist: false)
+        try await Task.sleep(for: .milliseconds(180))
+        try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("01b-welcome-visual-dark.png"))
+        viewModel.setWorkspaceMode(.engineer, persist: false)
+        print("✓ Captured 01-welcome-dark.png & 01b-welcome-visual-dark.png")
 
         // 2. Light Mode Welcome
         viewModel.appearance = .light
@@ -318,10 +322,35 @@ enum AppVerificationRunner {
         )
         print("✓ Captured 14-source-picker-dark.png & 15-source-picker-light.png")
 
-        // Restore full studio window for remaining verification steps
+        // 7b6. Visual Mode Verification (Dark & Light — plain-language Inspector, 4-tool HUD, calm Welcome & Adjust)
         window.setContentSize(NSSize(width: 1360, height: 840))
         window.layoutIfNeeded()
+        viewModel.setWorkspaceMode(.visual, persist: false)
         viewModel.showInspector = true
+        viewModel.inspectorTab = .issues
+        viewModel.mode = .diffHeatmap
+        viewModel.appearance = .dark
+        viewModel.resolvedIsLightMode = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        viewModel.syncRendererUniforms()
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(300))
+        try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("16-visual-mode-dark.png"))
+
+        viewModel.appearance = .light
+        viewModel.resolvedIsLightMode = true
+        window.appearance = NSAppearance(named: .aqua)
+        viewModel.inspectorTab = .controls
+        viewModel.mode = .split
+        viewModel.syncRendererUniforms()
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(300))
+        try captureCompositeScreenshot(window: window, viewModel: viewModel, to: outputDir.appendingPathComponent("17-visual-adjust-light.png"))
+        print("✓ Captured 16-visual-mode-dark.png & 17-visual-adjust-light.png")
+
+        // Restore Engineer full studio window for remaining verification steps
+        viewModel.setWorkspaceMode(.engineer, persist: false)
+        viewModel.inspectorTab = .issues
         viewModel.timeline.loopStart = nil
         viewModel.timeline.loopEnd = nil
         viewModel.syncRendererUniforms()

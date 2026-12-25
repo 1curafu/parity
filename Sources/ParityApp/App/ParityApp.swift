@@ -369,6 +369,19 @@ struct ParityStudioApp: App {
             }
 
             CommandMenu("Appearance") {
+                Button((activeVM?.isEngineerMode ?? false) ? "Switch to Visual Mode" : "Switch to Engineer Mode") {
+                    activeVM?.toggleWorkspaceMode()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+
+                ForEach(WorkspaceMode.allCases) { mode in
+                    Button("Workspace: \(mode.title)") {
+                        activeVM?.setWorkspaceMode(mode, persist: true)
+                    }
+                }
+
+                Divider()
+
                 Button("Toggle Light / Dark Mode") {
                     activeVM?.toggleLightDarkMode()
                 }

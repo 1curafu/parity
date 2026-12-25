@@ -44,12 +44,18 @@ struct MotionScrubberBar: View {
                     }
                 }
 
-                Text(String(
-                    format: "%03d/%03d · %.0ffps",
-                    viewModel.timeline.currentFrame,
-                    max(0, viewModel.timeline.frameCount - 1),
-                    viewModel.timeline.fps
-                ))
+                Text(viewModel.isEngineerMode
+                     ? String(
+                        format: "%03d/%03d · %.0ffps",
+                        viewModel.timeline.currentFrame,
+                        max(0, viewModel.timeline.frameCount - 1),
+                        viewModel.timeline.fps
+                     )
+                     : HumanTelemetryFormatter.formattedTimecode(
+                        currentFrame: viewModel.timeline.currentFrame,
+                        frameCount: viewModel.timeline.frameCount,
+                        fps: viewModel.timeline.fps
+                     ))
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(ParityTheme.textSecondary)
@@ -87,72 +93,74 @@ struct MotionScrubberBar: View {
 
                 Spacer(minLength: 4)
 
-                // Track B frame offset stepper
-                HStack(spacing: 3) {
-                    Text("B")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(ParityTheme.buildAccent)
+                if viewModel.isEngineerMode {
+                    // Track B frame offset stepper
+                    HStack(spacing: 3) {
+                        Text("B")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ParityTheme.buildAccent)
 
-                    Button { viewModel.nudgeTrackBOffset(by: -1) } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 9, weight: .semibold))
+                        Button { viewModel.nudgeTrackBOffset(by: -1) } label: {
+                            Image(systemName: "minus")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .frame(width: 20, height: 20)
+                                .background(ParityTheme.subtleFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
+                        .accessibilityLabel("Shift Track B Back 1 Frame")
+
+                        Text("\(viewModel.timeline.frameOffsetB >= 0 ? "+" : "")\(viewModel.timeline.frameOffsetB)f")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(ParityTheme.textPrimary)
-                            .frame(width: 20, height: 20)
-                            .background(ParityTheme.subtleFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .frame(minWidth: 26)
+
+                        Button { viewModel.nudgeTrackBOffset(by: 1) } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(ParityTheme.textPrimary)
+                                .frame(width: 20, height: 20)
+                                .background(ParityTheme.subtleFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        }
+                        .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
+                        .accessibilityLabel("Shift Track B Forward 1 Frame")
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
-                    .accessibilityLabel("Shift Track B Back 1 Frame")
 
-                    Text("\(viewModel.timeline.frameOffsetB >= 0 ? "+" : "")\(viewModel.timeline.frameOffsetB)f")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .frame(minWidth: 26)
+                    // Clean Sync & Loop menu (replaces In / Out / Peak / Sync Start clutter)
+                    Menu {
+                        Button("Auto-Align Motion Start (⇧⌘M)") {
+                            viewModel.autoAlignMotionStart()
+                        }
+                        .disabled(viewModel.timeline.framesA.count < 2 || viewModel.timeline.framesB.count < 2)
 
-                    Button { viewModel.nudgeTrackBOffset(by: 1) } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 9, weight: .semibold))
+                        Button("Jump to Peak Divergence Frame") {
+                            viewModel.jumpToPeakDivergenceFrame()
+                        }
+                        Divider()
+                        Button("Set Loop In (I)") { viewModel.setLoopIn() }
+                        Button("Set Loop Out (O)") { viewModel.setLoopOut() }
+                        if viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil {
+                            Button("Clear Loop Range (L)") { viewModel.clearLoopRange() }
+                        }
+                    } label: {
+                        Text("Sync")
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(ParityTheme.textPrimary)
-                            .frame(width: 20, height: 20)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
                             .background(ParityTheme.subtleFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
-                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 4.5, accent: ParityTheme.buildAccent, scaleAmount: 0.90, allowOuterRecoil: false))
-                    .accessibilityLabel("Shift Track B Forward 1 Frame")
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(viewModel.timeline.frameCount <= 1)
+                    .opacity(viewModel.timeline.frameCount <= 1 ? 0.4 : 1)
+                    .help("Motion Sync, Peak Jump & A-B Loop")
                 }
-
-                // Clean Sync & Loop menu (replaces In / Out / Peak / Sync Start clutter)
-                Menu {
-                    Button("Auto-Align Motion Start (⇧⌘M)") {
-                        viewModel.autoAlignMotionStart()
-                    }
-                    .disabled(viewModel.timeline.framesA.count < 2 || viewModel.timeline.framesB.count < 2)
-
-                    Button("Jump to Peak Divergence Frame") {
-                        viewModel.jumpToPeakDivergenceFrame()
-                    }
-                    Divider()
-                    Button("Set Loop In (I)") { viewModel.setLoopIn() }
-                    Button("Set Loop Out (O)") { viewModel.setLoopOut() }
-                    if viewModel.timeline.loopStart != nil || viewModel.timeline.loopEnd != nil {
-                        Button("Clear Loop Range (L)") { viewModel.clearLoopRange() }
-                    }
-                } label: {
-                    Text("Sync")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(ParityTheme.subtleFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(viewModel.timeline.frameCount <= 1)
-                .opacity(viewModel.timeline.frameCount <= 1 ? 0.4 : 1)
-                .help("Motion Sync, Peak Jump & A-B Loop")
 
                 // Live record toggle
                 Button {
@@ -340,7 +348,9 @@ struct MotionScrubberBar: View {
                     let offsetTag = viewModel.timeline.frameOffsetB != 0
                         ? String(format: " · %+df", viewModel.timeline.frameOffsetB)
                         : ""
-                    let vernierLabel = String(format: "F%03d%@ · Δ %.1f%%", frameIdx, offsetTag, deltaVal * 100.0)
+                    let vernierLabel: String = viewModel.isEngineerMode
+                        ? String(format: "F%03d%@ · Δ %.1f%%", frameIdx, offsetTag, deltaVal * 100.0)
+                        : String(format: "%.2fs", Double(frameIdx) / max(1.0, viewModel.timeline.fps))
                     let clampedVernierX = min(max(playheadX, 64), max(64, w - 64))
                     Text(vernierLabel)
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))

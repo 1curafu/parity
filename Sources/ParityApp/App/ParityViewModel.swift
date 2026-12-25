@@ -205,7 +205,43 @@ final class ParityViewModel {
     var playbackSpeed: Double = 1.0
     var isRecordingLive: Bool = false
 
-    // MARK: - UI Chrome, Recent Sessions & Theme
+    // MARK: - UI Chrome, Workspace Experience Mode, Recent Sessions & Theme
+    var workspaceMode: WorkspaceMode = {
+        if CommandLine.arguments.contains("--qa-verify") {
+            return .engineer
+        }
+        return WorkspaceMode(rawValue: UserDefaults.standard.string(forKey: "parity.workspaceMode") ?? "") ?? .visual
+    }() {
+        didSet {
+            if !suppressWorkspaceModePersistence && !CommandLine.arguments.contains("--qa-verify") {
+                UserDefaults.standard.set(workspaceMode.rawValue, forKey: "parity.workspaceMode")
+            }
+            if !workspaceMode.isEngineer {
+                if isMasking { isMasking = false }
+                if flickerEnabled { flickerEnabled = false }
+            }
+        }
+    }
+    var isEngineerMode: Bool { workspaceMode.isEngineer }
+    private var suppressWorkspaceModePersistence: Bool = false
+
+    func toggleWorkspaceMode() {
+        let next: WorkspaceMode = (workspaceMode == .visual) ? .engineer : .visual
+        withAnimation(ParityMotion.panel) {
+            workspaceMode = next
+        }
+        ParityHaptics.tap()
+        showToast(next == .engineer
+            ? "Engineer Mode · ΔE optics, tokens & AI prompts"
+            : "Visual Mode · Plain-language comparison")
+    }
+
+    func setWorkspaceMode(_ mode: WorkspaceMode, persist: Bool = true) {
+        suppressWorkspaceModePersistence = !persist
+        workspaceMode = mode
+        suppressWorkspaceModePersistence = false
+    }
+
     var appearance: AppearanceMode = AppearanceMode(rawValue: UserDefaults.standard.string(forKey: "parity.appearance") ?? "") ?? .system {
         didSet {
             if !CommandLine.arguments.contains("--qa-verify") {
@@ -1838,6 +1874,14 @@ final class ParityViewModel {
             },
             uniquingKeysWith: { _, latest in latest }
         )
+
+        // CLI / MCP deep links (`parity open`, `parity_open`) auto-activate Engineer Mode
+        // without overwriting a user's saved Visual default unless `view=visual` is explicitly passed.
+        if query["view"]?.lowercased() == "visual" {
+            setWorkspaceMode(.visual, persist: false)
+        } else {
+            setWorkspaceMode(.engineer, persist: false)
+        }
 
         if let tokensParam = query["tokens"] {
             if tokensParam.lowercased() == "tailwind" {

@@ -7,10 +7,12 @@ import SwiftUI
 struct WelcomeOverlayView: View {
     @Bindable var viewModel: ParityViewModel
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var modeSwitchNS
     @State private var hoverA = false
     @State private var hoverB = false
 
     var body: some View {
+        let isEng = viewModel.isEngineerMode
         ZStack {
             ParityTheme.canvasBG
 
@@ -19,12 +21,14 @@ struct WelcomeOverlayView: View {
                     ParityBrandMark(size: 56, aligned: true, showReticle: false)
 
                     VStack(spacing: 6) {
-                        Text("Compare Reference to Build")
+                        Text(isEng ? "Compare Reference to Build" : "Compare Two Designs or Images")
                             .font(.system(size: 23, weight: .semibold))
                             .tracking(-0.45)
                             .foregroundStyle(ParityTheme.textPrimary)
 
-                        Text("Drop a Figma link, screenshot, HTML file, or iOS Simulator window onto either side.")
+                        Text(isEng
+                             ? "Drop a Figma link, screenshot, HTML file, or iOS Simulator window onto either side."
+                             : "Drop screenshots, photos, videos, or web pages onto either side to spot every difference.")
                             .font(.system(size: 13))
                             .foregroundStyle(ParityTheme.textSecondary)
                             .multilineTextAlignment(.center)
@@ -37,9 +41,9 @@ struct WelcomeOverlayView: View {
                     splitDropHalf(
                         slot: .reference,
                         defaultTab: 2,
-                        label: "Reference A",
-                        title: "Choose Design…",
-                        subtitle: "Figma frame, PNG, HTML, or MP4",
+                        label: isEng ? "Reference A" : "Original A",
+                        title: isEng ? "Choose Design…" : "Choose Original…",
+                        subtitle: isEng ? "Figma frame, PNG, HTML, or MP4" : "Image, screenshot, webpage, or video",
                         shortcut: "⌘O",
                         pasteShortcut: "⌘V",
                         accent: ParityTheme.refAccent,
@@ -53,9 +57,9 @@ struct WelcomeOverlayView: View {
                     splitDropHalf(
                         slot: .build,
                         defaultTab: 0,
-                        label: "Build B",
-                        title: "Connect Build…",
-                        subtitle: "Live window, iOS Simulator, or URL",
+                        label: isEng ? "Build B" : "Updated B",
+                        title: isEng ? "Connect Build…" : "Choose Updated…",
+                        subtitle: isEng ? "Live window, iOS Simulator, or URL" : "Live window, webpage, image, or video",
                         shortcut: "⇧⌘O",
                         pasteShortcut: "⇧⌘V",
                         accent: ParityTheme.buildAccent,
@@ -120,6 +124,48 @@ struct WelcomeOverlayView: View {
                     }
                     .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 8))
                 }
+
+                // Calm Workspace Experience Switcher (Visual vs Engineer · ⌥⌘E)
+                HStack(spacing: 10) {
+                    HStack(spacing: 2) {
+                        ForEach(WorkspaceMode.allCases) { wm in
+                            let active = viewModel.workspaceMode == wm
+                            Button {
+                                withAnimation(ParityMotion.tab) {
+                                    viewModel.setWorkspaceMode(wm, persist: true)
+                                }
+                            } label: {
+                                HStack(spacing: 4.5) {
+                                    Image(systemName: wm == .visual ? "eye" : "chevron.left.forwardslash.chevron.right")
+                                        .font(.system(size: 9.5, weight: active ? .semibold : .regular))
+                                    Text(wm.title)
+                                        .font(.system(size: 11, weight: active ? .semibold : .regular))
+                                }
+                                .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background {
+                                    if active {
+                                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                            .fill(ParityTheme.activePillBG)
+                                            .shadow(color: colorScheme == .light ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                            .matchedGeometryEffect(id: "welcomeWorkspaceMode", in: modeSwitchNS)
+                                    }
+                                }
+                            }
+                            .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 5.5, active: active))
+                        }
+                    }
+                    .padding(2)
+                    .background(ParityTheme.subtleFill)
+                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7.5).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+
+                    Text(viewModel.workspaceMode.summary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ParityTheme.textTertiary)
+                }
+                .animation(ParityMotion.tab, value: viewModel.workspaceMode)
 
                 // Recent .parity sessions strip (only when present)
                 if !viewModel.recentSessionPaths.isEmpty {

@@ -8,6 +8,7 @@ struct PixelLoupeHUD: View {
     let cursorPoint: CGPoint
     let viewportSize: CGSize
     let thresholdDeltaE: Double
+    var isEngineerMode: Bool = true
     @Environment(\.colorScheme) private var colorScheme
 
     private let hudWidth: CGFloat = 232
@@ -23,20 +24,42 @@ struct PixelLoupeHUD: View {
             }
 
             VStack(spacing: 3.5) {
-                HStack {
-                    Text("\(sample.pixelX), \(sample.pixelY) px")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(ParityTheme.textSecondary)
-                    Spacer()
-                    Text(String(format: "ΔE %.1f", sample.deltaE))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(isDiff ? ParityTheme.statusBad : ParityTheme.statusGood)
-                }
+                if isEngineerMode {
+                    HStack {
+                        Text("\(sample.pixelX), \(sample.pixelY) px")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                        Spacer()
+                        Text(String(format: "ΔE %.1f", sample.deltaE))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(isDiff ? ParityTheme.statusBad : ParityTheme.statusGood)
+                    }
 
-                HStack {
-                    colorReadout(color: sample.colorA)
-                    Spacer()
-                    colorReadout(color: sample.colorB)
+                    HStack {
+                        colorReadout(color: sample.colorA)
+                        Spacer()
+                        colorReadout(color: sample.colorB)
+                    }
+                } else {
+                    HStack {
+                        Text(HumanTelemetryFormatter.loupeVerdict(deltaE: sample.deltaE, thresholdDeltaE: thresholdDeltaE))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isDiff ? ParityTheme.statusBad : ParityTheme.statusGood)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(ParityTheme.color(for: sample.colorA))
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6))
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            Circle()
+                                .fill(ParityTheme.color(for: sample.colorB))
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().strokeBorder(ParityTheme.strongHairline, lineWidth: 0.6))
+                        }
+                    }
                 }
             }
         }

@@ -41,6 +41,7 @@
 		895D99F016558FD88AD95D30 /* SessionDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 146032BF831EA86CFB09B45A /* SessionDocument.swift */; };
 		8C0F296F606401C2BD30F85B /* MotionTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C91C93D5F4692109F912E15 /* MotionTimelineTests.swift */; };
 		91D2B0AAB11C78BD578FA2F9 /* ColorMathTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2423054C8ED55CA1485C2D0 /* ColorMathTests.swift */; };
+		959097506DA114D89BD042D0 /* WorkspaceMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27BF1FD1EAE54244CBC40D0 /* WorkspaceMode.swift */; };
 		9E6F62B02201C9AEC6043B22 /* MotionTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AAE4649424F592CFE06B047 /* MotionTimeline.swift */; };
 		A6D072894EE2C4EAC0FE081F /* MediaAssetLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77A675D56522FEF95296C3D3 /* MediaAssetLoader.swift */; };
 		A6E34650ABF5598F8750999A /* ParityCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4ECE336721EDAAEEEE62D1AF /* ParityCore.framework */; };
@@ -51,6 +52,7 @@
 		CA79E9A0805B7E460BF3D619 /* SpatialAligner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 549F068E3A67884F3C24F18E /* SpatialAligner.swift */; };
 		CD0016818753BC10F98B1278 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 11EF84B773FCA16533FE5ECD /* AppIcon.icns */; };
 		CFD67AFE114AB231584F1234 /* MeasurementItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9C68D11C40D71E909462A6A /* MeasurementItem.swift */; };
+		DBD84AE3ADE662595B45B305 /* WorkspaceModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4654FCBB3ABD7DD20E9C024F /* WorkspaceModeTests.swift */; };
 		E3B75B99DE849B9E6B6C82E4 /* ColorMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488990490A38E42A6617F704 /* ColorMath.swift */; };
 		E8D66E0766022820668ABA95 /* StudioGuideSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3AF0CC4DF8D96DCA07E17CF /* StudioGuideSheet.swift */; };
 		EAD8950CCF497CBED680C049 /* HardeningAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6479262DA2D12B11757C3C24 /* HardeningAuditTests.swift */; };
@@ -121,6 +123,7 @@
 		339AFD6AA46A93563D50D50D /* V2HardeningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V2HardeningTests.swift; sourceTree = "<group>"; };
 		4460858754828E0FCAE2DAFE /* ViewportTransform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewportTransform.swift; sourceTree = "<group>"; };
 		453B4A0D69D8B015C1B9F5D2 /* AIPromptExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIPromptExporterTests.swift; sourceTree = "<group>"; };
+		4654FCBB3ABD7DD20E9C024F /* WorkspaceModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModeTests.swift; sourceTree = "<group>"; };
 		46928EC5C51A359A9B371F5E /* VisionOCRDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionOCRDiff.swift; sourceTree = "<group>"; };
 		4820D5CAFAD05E24B32F39A7 /* ParityApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityApp.swift; sourceTree = "<group>"; };
 		488990490A38E42A6617F704 /* ColorMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorMath.swift; sourceTree = "<group>"; };
@@ -146,6 +149,7 @@
 		B9C68D11C40D71E909462A6A /* MeasurementItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeasurementItem.swift; sourceTree = "<group>"; };
 		B9E271CE28B365C5E182DD27 /* DefectDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DefectDetector.swift; sourceTree = "<group>"; };
 		BA22109BEA65E025B27E2E6E /* DesignTokenMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokenMap.swift; sourceTree = "<group>"; };
+		C27BF1FD1EAE54244CBC40D0 /* WorkspaceMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceMode.swift; sourceTree = "<group>"; };
 		C3A62C5507C6DB63084A566C /* SourceDescriptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceDescriptor.swift; sourceTree = "<group>"; };
 		C97C1066AFFA85495B20F7F5 /* WebPrototypeLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPrototypeLoader.swift; sourceTree = "<group>"; };
 		CDDC71B61743CFC2BA5B1197 /* InspectorDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorDrawerView.swift; sourceTree = "<group>"; };
@@ -230,6 +234,7 @@
 				146032BF831EA86CFB09B45A /* SessionDocument.swift */,
 				C3A62C5507C6DB63084A566C /* SourceDescriptor.swift */,
 				4460858754828E0FCAE2DAFE /* ViewportTransform.swift */,
+				C27BF1FD1EAE54244CBC40D0 /* WorkspaceMode.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -339,6 +344,7 @@
 				17A6FEDC5B3641050E3C41AF /* RealWorldAccuracyTests.swift */,
 				339AFD6AA46A93563D50D50D /* V2HardeningTests.swift */,
 				6AFA3988AD803661BA090705 /* ViewportTransformTests.swift */,
+				4654FCBB3ABD7DD20E9C024F /* WorkspaceModeTests.swift */,
 			);
 			name = ParityCoreTests;
 			path = Tests/ParityCoreTests;
@@ -475,6 +481,7 @@
 				EB5EA7671B6DEE2B041151BE /* RealWorldAccuracyTests.swift in Sources */,
 				6755BEAE9B7DC5E6FA9B3204 /* V2HardeningTests.swift in Sources */,
 				2F20DAF368124FF4BAA2460B /* ViewportTransformTests.swift in Sources */,
+				DBD84AE3ADE662595B45B305 /* WorkspaceModeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -524,6 +531,7 @@
 				12FD918DFEAD6BFB90EC1F8D /* SourceDescriptor.swift in Sources */,
 				CA79E9A0805B7E460BF3D619 /* SpatialAligner.swift in Sources */,
 				6928E22A7957379B457004A3 /* ViewportTransform.swift in Sources */,
+				959097506DA114D89BD042D0 /* WorkspaceMode.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

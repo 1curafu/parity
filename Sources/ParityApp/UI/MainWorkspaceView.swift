@@ -126,7 +126,7 @@ struct MainWorkspaceView: View {
     // MARK: - Native 48pt Unified macOS Toolbar (Strictly 3 Calm Zones)
 
     private var topHeaderBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Spacer().frame(width: 68)
 
             // Zone 1: Single unified frosted A ⇄ B Source Pill
@@ -141,13 +141,25 @@ struct MainWorkspaceView: View {
 
             Spacer(minLength: 4)
 
-            // Zone 3: Calm right cluster (Match Pill · Export · Guide/Theme · Inspector)
-            HStack(spacing: 5) {
+            // Zone 3: Calm right cluster (Match Pill · Export · </> Mode · Guide/Theme · Inspector)
+            HStack(spacing: 4) {
                 if viewModel.hasBothSources {
                     matchIndicator
                 }
 
                 exportSplitPill
+
+                toolbarIcon(
+                    "chevron.left.forwardslash.chevron.right",
+                    active: viewModel.isEngineerMode,
+                    activeTint: ParityTheme.refAccentText,
+                    accessibility: viewModel.isEngineerMode ? "Switch to Visual Mode" : "Switch to Engineer Mode",
+                    help: viewModel.isEngineerMode
+                        ? "Engineer Mode active · Click or press ⌥⌘E for Visual Mode"
+                        : "Visual Mode active · Click or press ⌥⌘E for Engineer Mode (ΔE, Tokens, AI Prompts)"
+                ) {
+                    viewModel.toggleWorkspaceMode()
+                }
 
                 toolbarIcon(
                     "questionmark.circle",
@@ -179,7 +191,7 @@ struct MainWorkspaceView: View {
             }
             .fixedSize()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: 48)
         .background {
             ZStack {
@@ -223,6 +235,10 @@ struct MainWorkspaceView: View {
     private func sourceSegment(_ desc: SourceDescriptor, dot: Color) -> some View {
         let isLoaded = desc.kind != .empty
         let defaultTab = desc.slot == .reference ? 2 : 0
+        let labelText: String = {
+            if isLoaded || viewModel.isEngineerMode { return desc.displayName }
+            return desc.slot == .reference ? "Original (A)…" : "Updated (B)…"
+        }()
 
         return Button {
             viewModel.openPicker(for: desc.slot, tab: defaultTab)
@@ -232,12 +248,12 @@ struct MainWorkspaceView: View {
                     .fill(isLoaded ? dot : dot.opacity(0.45))
                     .frame(width: 6.5, height: 6.5)
 
-                Text(desc.displayName)
+                Text(labelText)
                     .font(.system(size: 11.5, weight: isLoaded ? .medium : .regular))
                     .foregroundStyle(isLoaded ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(minWidth: 20, maxWidth: 148, alignment: .leading)
+                    .frame(minWidth: 14, maxWidth: 148, alignment: .leading)
 
                 if desc.kind.isLiveStream {
                     Circle()
@@ -283,7 +299,7 @@ struct MainWorkspaceView: View {
                     Text(mode.title)
                         .font(.system(size: 12, weight: selected ? .medium : .regular))
                         .foregroundStyle(selected ? ParityTheme.textPrimary : ParityTheme.textSecondary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background {
                             if selected {
@@ -316,12 +332,18 @@ struct MainWorkspaceView: View {
     private var matchIndicator: some View {
         let pct = viewModel.globalSummary.matchPercentage
         let tint = ParityTheme.matchColor(pct)
+        let label = viewModel.isEngineerMode
+            ? String(format: "%.1f%%", pct)
+            : String(format: "%.0f%%", pct.rounded())
+        let helpText = viewModel.isEngineerMode
+            ? String(format: "CIE Lab match · SSIM %.3f · mean ΔE %.2f · max ΔE %.1f", viewModel.globalSummary.ssim, viewModel.globalSummary.meanDeltaE, viewModel.globalSummary.maxDeltaE)
+            : String(format: "%.0f%% visual match · %@", pct.rounded(), HumanTelemetryFormatter.matchStatusLine(matchPercentage: pct, defectCount: viewModel.annotations.count))
         return HStack(spacing: 5) {
             Circle()
                 .fill(tint)
                 .frame(width: 5.5, height: 5.5)
                 .animation(ParityMotion.micro, value: tint)
-            Text(String(format: "%.1f%%", pct))
+            Text(label)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(ParityTheme.textPrimary)
@@ -332,7 +354,7 @@ struct MainWorkspaceView: View {
         .clipShape(Capsule())
         .overlay(Capsule().strokeBorder(tint.opacity(colorScheme == .light ? 0.25 : 0.28), lineWidth: 0.5))
         .fixedSize()
-        .help(String(format: "CIE Lab match · SSIM %.3f · mean ΔE %.2f · max ΔE %.1f", viewModel.globalSummary.ssim, viewModel.globalSummary.meanDeltaE, viewModel.globalSummary.maxDeltaE))
+        .help(helpText)
     }
 
     private var exportSplitPill: some View {
@@ -340,7 +362,9 @@ struct MainWorkspaceView: View {
             .fixedSize()
             .disabled(!viewModel.hasAnySource)
             .opacity(viewModel.hasAnySource ? 1 : 0.42)
-            .help("Copy AI Diff Prompt (⌘E) · Dropdown for Bundle, report.html, GIF/MP4 & Session")
+            .help(viewModel.isEngineerMode
+                ? "Copy AI Diff Prompt (⌘E) · Dropdown for Bundle, report.html, GIF/MP4 & Session"
+                : "Share Interactive Report (⇧⌘E) · Dropdown for PNG, GIF/MP4 & Session")
     }
 
     private func toolbarIcon(
@@ -436,7 +460,8 @@ struct MainWorkspaceView: View {
                             sample: sample,
                             cursorPoint: cursor,
                             viewportSize: geo.size,
-                            thresholdDeltaE: viewModel.diffThreshold
+                            thresholdDeltaE: viewModel.diffThreshold,
+                            isEngineerMode: viewModel.isEngineerMode
                         )
                         .transaction { $0.animation = nil }
                     }
@@ -532,7 +557,9 @@ struct MainWorkspaceView: View {
                 let offsetPart: String = (offset != .zero)
                     ? String(format: " · %+.0f,%+.0fpx", offset.x, offset.y)
                     : ""
-                let vernierText = String(format: "%d%%%@ · ΔE %.1f", pct, offsetPart, viewModel.globalSummary.meanDeltaE)
+                let vernierText: String = viewModel.isEngineerMode
+                    ? String(format: "%d%%%@ · ΔE %.1f", pct, offsetPart, viewModel.globalSummary.meanDeltaE)
+                    : String(format: "%d%%%@", pct, offsetPart)
                 Text(vernierText)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .monospacedDigit()
@@ -584,7 +611,7 @@ struct MainWorkspaceView: View {
 
     private func sideBySideLabelsOverlay(in size: CGSize) -> some View {
         HStack {
-            Text("A · Ref")
+            Text(viewModel.isEngineerMode ? "A · Ref" : "A · Original")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(ParityTheme.refAccent)
                 .padding(.horizontal, 7)
@@ -593,7 +620,7 @@ struct MainWorkspaceView: View {
                 .clipShape(Capsule())
                 .overlay(Capsule().strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
             Spacer()
-            Text("B · Build")
+            Text(viewModel.isEngineerMode ? "B · Build" : "B · Updated")
                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(ParityTheme.buildAccent)
                 .padding(.horizontal, 7)
@@ -647,10 +674,10 @@ struct MainWorkspaceView: View {
                     ? ParityTheme.statusBad
                     : (viewModel.isMasking ? ParityTheme.textSecondary : ParityTheme.refAccent)
                 let hintText: String = viewModel.isAnnotating
-                    ? "Drag to annotate defect · Esc to exit"
+                    ? (viewModel.isEngineerMode ? "Drag to annotate defect · Esc to exit" : "Drag to highlight a difference · Esc to exit")
                     : (viewModel.isMasking
                         ? "Drag to mask dynamic area (clock, ad, cursor) from diff · Esc to exit"
-                        : "Drag caliper to measure px · Shift locks axis · Esc to exit")
+                        : (viewModel.isEngineerMode ? "Drag caliper to measure px · Shift locks axis · Esc to exit" : "Drag to measure distance in px · Shift locks axis · Esc to exit"))
 
                 HStack(spacing: 6) {
                     Circle()
@@ -750,41 +777,43 @@ struct MainWorkspaceView: View {
                 active: viewModel.loupeEnabled,
                 accent: ParityTheme.refAccent,
                 textAccent: ParityTheme.refAccentText,
-                help: "8× Pixel Loupe (Z)"
+                help: viewModel.isEngineerMode ? "8× Pixel Loupe (Z)" : "Zoom Loupe (Z)"
             ) {
                 viewModel.loupeEnabled.toggle()
             }
 
             hudToolButton(
                 "ruler",
-                label: "Caliper",
+                label: viewModel.isEngineerMode ? "Caliper" : "Measure",
                 active: viewModel.isMeasuring,
                 accent: ParityTheme.refAccent,
                 textAccent: ParityTheme.refAccentText,
-                help: "Pixel Caliper (M · Shift locks axis)"
+                help: viewModel.isEngineerMode ? "Pixel Caliper (M · Shift locks axis)" : "Measure Distance (M · Shift locks axis)"
             ) {
                 viewModel.isMeasuring.toggle()
             }
 
             hudToolButton(
                 "viewfinder",
-                label: "Annotate",
+                label: viewModel.isEngineerMode ? "Annotate" : "Comment",
                 active: viewModel.isAnnotating,
                 accent: ParityTheme.statusBad,
-                help: "Annotate Defect Box (A)"
+                help: viewModel.isEngineerMode ? "Annotate Defect Box (A)" : "Highlight & Comment (A)"
             ) {
                 viewModel.isAnnotating.toggle()
             }
 
-            hudToolButton(
-                "rectangle.dashed",
-                label: viewModel.ignoreRegions.isEmpty ? "Mask" : "Mask (\(viewModel.ignoreRegions.count))",
-                active: viewModel.isMasking,
-                accent: ParityTheme.refAccent,
-                textAccent: ParityTheme.refAccentText,
-                help: "Draw Ignore Mask Region (G)"
-            ) {
-                viewModel.isMasking.toggle()
+            if viewModel.isEngineerMode {
+                hudToolButton(
+                    "rectangle.dashed",
+                    label: viewModel.ignoreRegions.isEmpty ? "Mask" : "Mask (\(viewModel.ignoreRegions.count))",
+                    active: viewModel.isMasking,
+                    accent: ParityTheme.refAccent,
+                    textAccent: ParityTheme.refAccentText,
+                    help: "Draw Ignore Mask Region (G)"
+                ) {
+                    viewModel.isMasking.toggle()
+                }
             }
 
             Rectangle()
@@ -792,17 +821,19 @@ struct MainWorkspaceView: View {
                 .frame(width: 0.5, height: 14)
                 .padding(.horizontal, 3)
 
-            hudToolButton(
-                "bolt.horizontal",
-                label: "Flicker",
-                active: viewModel.flickerEnabled,
-                accent: ParityTheme.buildAccent,
-                help: "Flicker A ↔ B (F)"
-            ) {
-                viewModel.flickerEnabled.toggle()
+            if viewModel.isEngineerMode {
+                hudToolButton(
+                    "bolt.horizontal",
+                    label: "Flicker",
+                    active: viewModel.flickerEnabled,
+                    accent: ParityTheme.buildAccent,
+                    help: "Flicker A ↔ B (F)"
+                ) {
+                    viewModel.flickerEnabled.toggle()
+                }
+                .disabled(!viewModel.hasBothSources)
+                .opacity(viewModel.hasBothSources ? 1 : 0.38)
             }
-            .disabled(!viewModel.hasBothSources)
-            .opacity(viewModel.hasBothSources ? 1 : 0.38)
 
             hudToolButton(
                 viewModel.isRecordingLive ? "record.circle.fill" : "film",
@@ -810,7 +841,7 @@ struct MainWorkspaceView: View {
                 active: viewModel.showMotionBar || viewModel.isRecordingLive,
                 accent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccent,
                 textAccent: viewModel.isRecordingLive ? ParityTheme.statusBad : ParityTheme.refAccentText,
-                help: "120Hz Motion Scrubber (R)"
+                help: viewModel.isEngineerMode ? "120Hz Motion Scrubber (R)" : "Motion Timeline (R)"
             ) {
                 viewModel.showMotionBar.toggle()
             }
@@ -947,43 +978,69 @@ struct MainWorkspaceView: View {
                     }
                     .buttonStyle(ParityTactileButtonStyle(kind: .ghost, cornerRadius: 4, scaleAmount: 0.94, allowOuterRecoil: false))
                 } else if viewModel.mode == .diffHeatmap {
-                    Text("ΔE")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(ParityTheme.textSecondary)
-                    Slider(value: $viewModel.diffThreshold, in: 0.0...20.0)
-                        .controlSize(.mini)
-                        .tint(ParityTheme.textPrimary)
-                        .frame(width: 68)
-                    Text(String(format: "%.1f", viewModel.diffThreshold))
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(ParityTheme.textPrimary)
-                        .frame(width: 24, alignment: .trailing)
+                    if viewModel.isEngineerMode {
+                        Text("ΔE")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                        Slider(value: $viewModel.diffThreshold, in: 0.0...20.0)
+                            .controlSize(.mini)
+                            .tint(ParityTheme.textPrimary)
+                            .frame(width: 68)
+                        Text(String(format: "%.1f", viewModel.diffThreshold))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(ParityTheme.textPrimary)
+                            .frame(width: 24, alignment: .trailing)
 
-                    Rectangle()
-                        .fill(ParityTheme.hairline)
-                        .frame(width: 0.5, height: 12)
+                        Rectangle()
+                            .fill(ParityTheme.hairline)
+                            .frame(width: 0.5, height: 12)
 
-                    // Perceptual heatmap ΔE scale bar matching ParityShaders.msl heatmapRamp 1:1 (0 → 60)
-                    HStack(spacing: 4) {
-                        Text("0")
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textTertiary)
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color(red: 0.10, green: 0.65, blue: 0.95), location: 0.00),
-                                .init(color: Color(red: 0.22, green: 0.90, blue: 0.75), location: 0.35),
-                                .init(color: Color(red: 0.98, green: 0.75, blue: 0.10), location: 0.70),
-                                .init(color: Color(red: 1.00, green: 0.15, blue: 0.22), location: 1.00)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: 52, height: 5)
-                        .clipShape(Capsule())
-                        Text("60")
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(ParityTheme.textTertiary)
+                        // Perceptual heatmap ΔE scale bar matching ParityShaders.msl heatmapRamp 1:1 (0 → 60)
+                        HStack(spacing: 4) {
+                            Text("0")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color(red: 0.10, green: 0.65, blue: 0.95), location: 0.00),
+                                    .init(color: Color(red: 0.22, green: 0.90, blue: 0.75), location: 0.35),
+                                    .init(color: Color(red: 0.98, green: 0.75, blue: 0.10), location: 0.70),
+                                    .init(color: Color(red: 1.00, green: 0.15, blue: 0.22), location: 1.00)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: 52, height: 5)
+                            .clipShape(Capsule())
+                            Text("60")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundStyle(ParityTheme.textTertiary)
+                        }
+                    } else {
+                        Text("Sensitivity")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(ParityTheme.textSecondary)
+                        HStack(spacing: 2) {
+                            ForEach(SensitivityPreset.allCases) { preset in
+                                let active = SensitivityPreset.nearest(for: viewModel.diffThreshold) == preset
+                                Button {
+                                    viewModel.diffThreshold = preset.thresholdDeltaE
+                                } label: {
+                                    Text(preset.title)
+                                        .font(.system(size: 9.5, weight: active ? .semibold : .regular))
+                                        .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(active ? ParityTheme.activePillBG : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+                                .buttonStyle(ParityTactileButtonStyle(kind: .segment, cornerRadius: 4, active: active))
+                            }
+                        }
+                        .padding(1.5)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     }
                 }
 
@@ -1358,12 +1415,16 @@ private struct ExportSplitPill: View {
 
         HStack(spacing: 0) {
             Button {
-                viewModel.copyAIPromptToClipboard()
+                if viewModel.isEngineerMode {
+                    viewModel.copyAIPromptToClipboard()
+                } else {
+                    viewModel.exportBundleWithSavePanel()
+                }
             } label: {
                 HStack(spacing: 4.5) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text("Export")
+                    Text(viewModel.isEngineerMode ? "Export" : "Share")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(fg)
@@ -1392,18 +1453,29 @@ private struct ExportSplitPill: View {
                     .allowsHitTesting(false)
 
                 Menu {
-                    Button("Copy AI Diff Prompt (⌘E)") {
-                        viewModel.copyAIPromptToClipboard()
-                    }
-                    Button("Export Bundle + report.html (⇧⌘E)…") {
-                        viewModel.exportBundleWithSavePanel()
+                    if viewModel.isEngineerMode {
+                        Button("Copy AI Diff Prompt (⌘E)") {
+                            viewModel.copyAIPromptToClipboard()
+                        }
+                        Button("Export Bundle + report.html (⇧⌘E)…") {
+                            viewModel.exportBundleWithSavePanel()
+                        }
+                    } else {
+                        Button("Export Interactive Report (⇧⌘E)…") {
+                            viewModel.exportBundleWithSavePanel()
+                        }
+                        Button("Save Comparison PNG (⌘S)…") {
+                            viewModel.saveRenderedViewPNG()
+                        }
                     }
                     Divider()
-                    Button("Copy Rendered View Image (⌥⌘C)") {
+                    Button("Copy Comparison Image (⌥⌘C)") {
                         viewModel.copyRenderedViewToClipboard()
                     }
-                    Button("Save Rendered View PNG (⌘S)…") {
-                        viewModel.saveRenderedViewPNG()
+                    if viewModel.isEngineerMode {
+                        Button("Save Rendered View PNG (⌘S)…") {
+                            viewModel.saveRenderedViewPNG()
+                        }
                     }
                     Button("Export Animated GIF…") {
                         viewModel.exportAnimatedComparison(asGIF: true)

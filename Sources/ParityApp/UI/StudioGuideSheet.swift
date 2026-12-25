@@ -85,6 +85,24 @@ struct StudioGuideSheet: View {
         }
     }
 
+    private var visibleTopics: [GuideTopic] {
+        viewModel.isEngineerMode
+            ? GuideTopic.allCases
+            : [.splitCurtain, .autoScan, .pixelLoupe, .motionSync, .commandDeck]
+    }
+
+    private func topicTitle(_ topic: GuideTopic) -> String {
+        guard !viewModel.isEngineerMode else { return topic.rawValue }
+        switch topic {
+        case .splitCurtain: return "Split & Align"
+        case .autoScan: return "Find Differences"
+        case .pixelLoupe: return "Zoom Loupe & Ruler"
+        case .motionSync: return "Motion Playback"
+        case .opticalLab: return topic.rawValue
+        case .commandDeck: return "Shortcuts"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebarNavigation
@@ -111,6 +129,11 @@ struct StudioGuideSheet: View {
         }
         .background(ParityTheme.canvasBG)
         .frame(width: 780, height: 590)
+        .onChange(of: viewModel.workspaceMode) { _, newMode in
+            if !newMode.isEngineer && selectedTopic == .opticalLab {
+                selectedTopic = .splitCurtain
+            }
+        }
     }
 
     // MARK: - Native macOS Sidebar Navigation
@@ -128,7 +151,7 @@ struct StudioGuideSheet: View {
             .padding(.bottom, 14)
 
             VStack(spacing: 2) {
-                ForEach(GuideTopic.allCases) { topic in
+                ForEach(visibleTopics) { topic in
                     let active = selectedTopic == topic
                     Button {
                         withAnimation(ParityMotion.tab) {
@@ -140,7 +163,7 @@ struct StudioGuideSheet: View {
                                 .font(.system(size: 11.5, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? ParityTheme.refAccentText : ParityTheme.textSecondary)
                                 .frame(width: 16)
-                            Text(topic.rawValue)
+                            Text(topicTitle(topic))
                                 .font(.system(size: 12.5, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? ParityTheme.textPrimary : ParityTheme.textSecondary)
                             Spacer()
@@ -158,25 +181,50 @@ struct StudioGuideSheet: View {
             Spacer()
 
             VStack(spacing: 6) {
-                Button {
-                    viewModel.installCLI()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "terminal")
-                            .font(.system(size: 10.5))
-                        Text("Install CLI & MCP…")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Spacer()
+                if viewModel.isEngineerMode {
+                    Button {
+                        viewModel.installCLI()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 10.5))
+                            Text("Install CLI & MCP…")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
                     }
-                    .foregroundStyle(ParityTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(ParityTheme.subtleFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, allowOuterRecoil: false))
+                    .help("Symlink bundled 'parity' CLI + MCP server onto your PATH")
+                } else {
+                    Button {
+                        withAnimation(ParityMotion.panel) {
+                            viewModel.setWorkspaceMode(.engineer, persist: true)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 10))
+                                .foregroundStyle(ParityTheme.refAccentText)
+                            Text("Engineer Mode…")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundStyle(ParityTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(ParityTheme.subtleFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(ParityTheme.hairline, lineWidth: 0.5))
+                    }
+                    .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, accent: ParityTheme.refAccent, allowOuterRecoil: false))
+                    .help("Unlock ΔE Optical Lab, design tokens, WCAG/APCA & CLI/MCP (⌥⌘E)")
                 }
-                .buttonStyle(ParityTactileButtonStyle(kind: .surface, cornerRadius: 7, allowOuterRecoil: false))
-                .help("Symlink bundled 'parity' CLI + MCP server onto your PATH")
 
                 Button {
                     viewModel.showGuide = false
@@ -211,7 +259,7 @@ struct StudioGuideSheet: View {
 
     private var detailTopBar: some View {
         HStack {
-            Text(selectedTopic.rawValue)
+            Text(topicTitle(selectedTopic))
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(ParityTheme.textPrimary)
             Spacer()
@@ -615,6 +663,7 @@ struct StudioGuideSheet: View {
             .init(keys: "⌘S  /  ⌥⌘C", title: "Save PNG / Copy Rendered View", category: .files),
             .init(keys: "⇧⌘S  /  ⌥⌘O", title: "Save / Open .parity Session", category: .files),
             .init(keys: "⌘R  /  ⇧⌘L", title: "Reload Sources / Toggle Theme", category: .files),
+            .init(keys: "⌥⌘E", title: "Switch Visual / Engineer Mode", category: .compare),
             .init(keys: "⌘/", title: "Open Parity Playbook", category: .files),
         ]
     }
