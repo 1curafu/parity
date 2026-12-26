@@ -3,635 +3,426 @@ import MetalKit
 import ParityCore
 import SwiftUI
 
-/// Interactive 120Hz Metal canvas handling split-curtain dragging, cursor-anchored zoom,
-/// bounded panning, 8x pixel loupe sampling, annotation boxes, ignore masks, caliper measurements,
-/// right-click pixel inspector context menu, and single-key studio shortcuts.
+/// The Metal picture with everything the mouse and single keys do to it.
 struct ComparisonCanvasView: NSViewRepresentable {
-    @Bindable var viewModel: ParityViewModel
+    let model: ParityViewModel
 
-    func makeNSView(context: Context) -> InteractiveParityMTKView {
-        let mtkView = InteractiveParityMTKView(frame: .zero, device: viewModel.renderer.device)
-        mtkView.delegate = viewModel.renderer
-        mtkView.colorPixelFormat = .bgra8Unorm
-        mtkView.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        mtkView.clearColor = Self.clearColor(isLightMode: viewModel.resolvedIsLightMode)
-        mtkView.preferredFramesPerSecond = 120
-        mtkView.enableSetNeedsDisplay = true
-        mtkView.isPaused = true
-        mtkView.autoResizeDrawable = true
-        mtkView.framebufferOnly = true
-        mtkView.coordinator = context.coordinator
-        mtkView.syncProMotionDisplayCadence()
-
-        viewModel.renderer.attachedView = mtkView
-        viewModel.updateRenderingCadence()
-        context.coordinator.installKeyMonitor(for: mtkView)
-        return mtkView
+    func makeNSView(context: Context) -> CanvasView {
+        let view = CanvasView(frame: .zero, device: model.renderer.device)
+        view.delegate = model.renderer
+        view.colorPixelFormat = .bgra8Unorm
+        view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        view.enableSetNeedsDisplay = true
+        view.isPaused = true
+        view.autoResizeDrawable = true
+        view.framebufferOnly = true
+        view.coordinator = context.coordinator
+        view.matchDisplayRate()
+        model.renderer.attachedView = view
+        model.updateRenderingCadence()
+        context.coordinator.install(for: view)
+        return view
     }
 
-    func updateNSView(_ nsView: InteractiveParityMTKView, context: Context) {
-        context.coordinator.viewModel = viewModel
-        nsView.coordinator = context.coordinator
-        viewModel.renderer.attachedView = nsView
-        nsView.syncProMotionDisplayCadence()
-        nsView.clearColor = Self.clearColor(isLightMode: viewModel.resolvedIsLightMode)
-        viewModel.syncRendererUniforms()
+    func updateNSView(_ view: CanvasView, context: Context) {
+        let level = model.isLightMode ? 1 : 0.1333
+        view.clearColor = MTLClearColor(red: level, green: level, blue: level, alpha: 1)
+        model.renderer.attachedView = view
+        model.syncRenderer()
     }
 
-    private static func clearColor(isLightMode: Bool) -> MTLClearColor {
-        isLightMode
-            ? MTLClearColor(red: 0.910, green: 0.922, blue: 0.941, alpha: 1.0)
-            : MTLClearColor(red: 0.067, green: 0.071, blue: 0.078, alpha: 1.0)
-    }
+    static func dismantleNSView(_ view: CanvasView, coordinator: Coordinator) { coordinator.uninstall() }
 
-    static func dismantleNSView(_ nsView: InteractiveParityMTKView, coordinator: Coordinator) {
-        coordinator.removeKeyMonitor()
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(viewModel: viewModel)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     @MainActor
     final class Coordinator: NSObject {
-        var viewModel: ParityViewModel
-        private weak var attachedView: NSView?
-        nonisolated(unsafe) private var keyMonitor: Any?
-
-        private var isDraggingSplit = false
-        private var isPanning = false
-        private var lastPanLocation: CGPoint = .zero
-        private var dragStartImageUV: SIMD2<Double>?
-        private var dragHalf: Int? = nil
-        private var didSnapSplitCenter = false
-
-        init(viewModel: ParityViewModel) {
-            self.viewModel = viewModel
+        private enum Drag {
+            case split
+            case pan(last: CGPoint)
+            case box(start: SIMD2<Double>, half: Int?)
+            case press(start: CGPoint)
         }
 
-        deinit {
-            if let keyMonitor {
-                NSEvent.removeMonitor(keyMonitor)
-            }
-        }
+        private let model: ParityViewModel
+        private weak var view: NSView?
+        private var monitor: Any?
+        private var drag: Drag?
+        private var holdTask: Task<Void, Never>?
+        private var isSnapped = false
 
-        func installKeyMonitor(for view: NSView) {
-            attachedView = view
-            guard keyMonitor == nil else { return }
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self else { return event }
-                return self.handleKeyDown(event) ? nil : event
+        init(model: ParityViewModel) { self.model = model }
+
+        func install(for view: NSView) {
+            self.view = view
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+                MainActor.assumeIsolated { self?.handle(event) == true } ? nil : event
             }
         }
 
-        func removeKeyMonitor() {
-            if let keyMonitor {
-                NSEvent.removeMonitor(keyMonitor)
-                self.keyMonitor = nil
-            }
+        func uninstall() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            holdTask?.cancel()
         }
 
-        private func handleKeyDown(_ event: NSEvent) -> Bool {
-            if viewModel.showLaunchScreen {
-                viewModel.dismissLaunchScreenImmediately()
-                return false
-            }
-            guard viewModel.loadingActivity == nil else {
-                if event.keyCode == 53 { // Escape cancels active slow load
-                    viewModel.cancelActiveLoads()
-                    return true
-                }
-                return false
-            }
-            guard let window = attachedView?.window, window.isKeyWindow, window.sheets.isEmpty else {
-                return false
-            }
-            if window.firstResponder is NSTextView || window.firstResponder is NSTextField || window.firstResponder is NSSearchField {
-                return false
-            }
+        // MARK: Keys
 
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-
-            // Allow ⌘V / ⇧⌘V image/file/URL paste on canvas/welcome while preserving native ⌘V in TextFields.
-            if flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
-               event.charactersIgnoringModifiers?.lowercased() == "v" {
-                viewModel.pasteFromClipboard(to: flags.contains(.shift) ? .build : .reference)
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let window = view?.window, window.isKeyWindow || AppSettings.isVerificationRun, window.sheets.isEmpty else { return false }
+            if event.type == .keyUp {
+                guard event.keyCode == 49, model.isHoldingDesign else { return false }
+                model.isHoldingDesign = false
                 return true
             }
-
-            guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else {
-                return false
+            // A menu, a card or a sheet over the picture has the keyboard for itself.
+            if PopupState.windows.contains(window.windowNumber) { return false }
+            if model.sheet != nil {
+                guard event.keyCode == 53 else { return false }
+                model.sheet = nil
+                return true
             }
-
-            guard viewModel.hasAnySource else {
-                return false
+            if isTyping(in: window) { return false }
+            let responder = window.firstResponder
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+                model.paste()
+                return true
             }
-
-            let step: Double = flags.contains(.shift) ? 10.0 : 1.0
+            if (123...126).contains(event.keyCode), flags.contains(.option), flags.subtracting([.option, .shift]).isEmpty, model.hasBoth {
+                nudge(event.keyCode, step: flags.contains(.shift) ? 10 : 1)
+                return true
+            }
+            guard flags.isEmpty || flags == .shift else { return false }
+            // A focused control keeps its own Space and arrow keys.
+            let isOnPicture = responder === view || responder === window || responder == nil
             switch event.keyCode {
-            case 53: // Escape
-                if viewModel.isAnnotating || viewModel.isMeasuring || viewModel.isMasking || viewModel.loupeEnabled
-                    || viewModel.draftAnnotationRect != nil || viewModel.draftMeasurement != nil || viewModel.draftIgnoreRect != nil {
-                    viewModel.isAnnotating = false
-                    viewModel.isMeasuring = false
-                    viewModel.isMasking = false
-                    viewModel.loupeEnabled = false
-                    viewModel.draftAnnotationRect = nil
-                    viewModel.draftMeasurement = nil
-                    viewModel.draftIgnoreRect = nil
-                    dragStartImageUV = nil
-                    dragHalf = nil
-                    return true
-                }
-                return false
-            case 51, 117: // Backspace / Forward Delete -> remove selected defect (only when visible)
-                if viewModel.showOverlays, let selectedID = viewModel.selectedAnnotationID {
-                    viewModel.deleteAnnotation(selectedID)
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                    return true
-                }
-                return false
-            case 123: viewModel.nudgeBuildOffset(dx: -step, dy: 0); return true
-            case 124: viewModel.nudgeBuildOffset(dx: step, dy: 0); return true
-            case 125: viewModel.nudgeBuildOffset(dx: 0, dy: step); return true
-            case 126: viewModel.nudgeBuildOffset(dx: 0, dy: -step); return true
-            case 49: // Space
-                if viewModel.timeline.frameCount > 1 {
-                    viewModel.togglePlayback()
-                    return true
-                }
-                return false
-            default:
-                break
-            }
-
-            guard let chars = event.charactersIgnoringModifiers?.lowercased(), !chars.isEmpty else {
-                return false
-            }
-            switch chars {
-            case "1": viewModel.flickerEnabled = false; viewModel.mode = .split; return true
-            case "2": viewModel.flickerEnabled = false; viewModel.mode = .onionSkin; return true
-            case "3": viewModel.flickerEnabled = false; viewModel.mode = .diffHeatmap; return true
-            case "4": viewModel.flickerEnabled = false; viewModel.mode = .sideBySide; return true
-            case "f":
-                guard viewModel.isEngineerMode else { return false }
-                viewModel.flickerEnabled.toggle(); return true
-            case "h": viewModel.toggleSplitOrientation(); return true
-            case "z": viewModel.loupeEnabled.toggle(); return true
-            case "a": viewModel.isAnnotating.toggle(); return true
-            case "m": viewModel.isMeasuring.toggle(); return true
-            case "g":
-                guard viewModel.isEngineerMode else { return false }
-                viewModel.isMasking.toggle(); return true
-            case "x": viewModel.swapSources(); return true
-            case "v":
-                viewModel.showOverlays.toggle()
-                viewModel.showToast(viewModel.showOverlays ? "Overlays shown" : "Overlays hidden")
+            case 53: return escape()
+            case 49:
+                guard model.hasBoth, isOnPicture else { return false }
+                if !event.isARepeat { model.isHoldingDesign = true }
                 return true
-            case "0": viewModel.resetView(); return true
-            case ",": viewModel.stepFrame(by: -1); return true
-            case ".": viewModel.stepFrame(by: 1); return true
-            case "i":
-                guard viewModel.isEngineerMode else { return false }
-                viewModel.setLoopIn(); return true
-            case "o":
-                guard viewModel.isEngineerMode else { return false }
-                viewModel.setLoopOut(); return true
-            case "l":
-                guard viewModel.isEngineerMode else { return false }
-                viewModel.clearLoopRange(); return true
-            case "r": viewModel.toggleLiveRecording(); return true
+            case 123...126:
+                guard model.hasBoth, isOnPicture else { return false }
+                return arrow(event.keyCode, step: flags == .shift ? 10 : 1)
+            default: break
+            }
+            guard let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+            if key == "?" || key == "/" && flags == .shift {
+                model.sheet = .help
+                return true
+            }
+            guard model.hasBoth, !event.isARepeat, flags.isEmpty else { return false }
+            return letter(key)
+        }
+
+        /// A field that was taken away can still hold the keyboard. Its keys belong to the picture again.
+        private func isTyping(in window: NSWindow) -> Bool {
+            guard let text = window.firstResponder as? NSText else { return window.firstResponder is NSTextField }
+            guard text.isFieldEditor else { return true }
+            if let owner = (text as? NSTextView)?.delegate as? NSView, owner.window === window, !owner.isHiddenOrHasHiddenAncestor { return true }
+            window.makeFirstResponder(view)
+            return false
+        }
+
+        private func nudge(_ code: UInt16, step: Double) {
+            model.nudgeBuild(dx: code == 123 ? -step : code == 124 ? step : 0, dy: code == 126 ? -step : code == 125 ? step : 0)
+        }
+
+        private func escape() -> Bool {
+            if model.guideStep != nil { withAnimation(Motion.panel) { model.guideStep = nil } }
+            else if model.pendingNoteRect != nil {
+                model.noteDraft = ""
+                model.pendingNoteRect = nil
+            }
+            else if model.tool != nil { model.tool = nil }
+            else if model.transform.zoom > 1.01 { model.resetView() }
+            else if model.isDesignPinned { model.isDesignPinned = false }
+            else if model.selectedID != nil { model.select(nil) }
+            else if let slot = model.loading.keys.first { model.cancelLoading(slot) }
+            else { return false }
+            return true
+        }
+
+        private func arrow(_ code: UInt16, step: Double) -> Bool {
+            switch code {
+            case 125: model.step(1)
+            case 126: model.step(-1)
+            case 123 where model.stage == .motion: model.stepFrame(-Int(step))
+            case 124 where model.stage == .motion: model.stepFrame(Int(step))
             default: return false
             }
+            return true
         }
 
-        func handleViewportResize(_ size: CGSize) {
-            guard size.width > 0, size.height > 0, size != viewModel.viewportSize else { return }
-            DispatchQueue.main.async { [weak self] in
-                self?.viewModel.viewportSize = size
+        private func letter(_ key: String) -> Bool {
+            switch key {
+            case "1": model.stage = .differences
+            case "2": model.stage = .split
+            case "3": model.stage = .overlay
+            case "4": model.stage = .sideBySide
+            case "5":
+                guard model.hasMotion else { return false }
+                model.stage = .motion
+            case "i": model.ignoreSelected(movesOn: true)
+            case "z": model.tool = model.tool == .loupe ? nil : .loupe
+            case "m": model.tool = model.tool == .measure ? nil : .measure
+            case "n": model.tool = model.tool == .note ? nil : .note
+            case "g": model.tool = model.tool == .skip ? nil : .skip
+            case "x": model.swapSides()
+            case "h" where model.stage == .split: model.transform.splitOrientation.toggle()
+            case "0": model.resetView()
+            case "p" where model.hasMotion: model.togglePlaying()
+            case "r" where model.isLive: model.toggleRecording()
+            default: return false
             }
+            return true
         }
 
-        func handleMouseMoved(at point: CGPoint, in bounds: CGRect) {
-            guard bounds.width > 0, bounds.height > 0 else { return }
-            let vpUV = pointToTopLeftUV(point, in: bounds)
-            viewModel.updateHover(
-                viewportPoint: CGPoint(x: point.x, y: bounds.height - point.y),
-                viewportUV: vpUV,
-                viewportSize: bounds.size
-            )
-            updateCursor(at: vpUV, in: bounds, dragging: false)
+        // MARK: Mouse
+
+        private func uv(_ point: CGPoint, _ bounds: CGRect) -> SIMD2<Double> {
+            SIMD2(Double(point.x / max(bounds.width, 1)), Double(1 - point.y / max(bounds.height, 1)))
         }
 
-        func handleMouseExited() {
-            viewModel.clearHover()
+        /// A place in the picture, kept inside it and inside the half the drag began in.
+        private func place(_ at: SIMD2<Double>, half: Int?) -> SIMD2<Double> {
+            var at = at
+            if let half {
+                let kept = half == 0 ? 0.0...0.4999 : 0.5001...1
+                if model.transform.isStacked { at.y = min(max(at.y, kept.lowerBound), kept.upperBound) } else { at.x = min(max(at.x, kept.lowerBound), kept.upperBound) }
+            }
+            let uv = model.imageUV(at: at)
+            return SIMD2(min(max(uv.x, 0), 1), min(max(uv.y, 0), 1))
+        }
+
+        private func distanceToSplit(_ at: SIMD2<Double>, _ bounds: CGRect) -> Double {
+            let isFlat = model.transform.splitOrientation == .horizontal
+            return abs((isFlat ? at.y : at.x) - model.transform.splitPosition) * Double(isFlat ? bounds.height : bounds.width)
+        }
+
+        func moved(to point: CGPoint, _ bounds: CGRect) {
+            guard model.hasBoth else { return NSCursor.arrow.set() }
+            let at = uv(point, bounds)
+            model.hover(point: CGPoint(x: point.x, y: bounds.height - point.y), uv: at)
+            let under = model.tool == nil && model.stage == .differences ? model.difference(at: model.imageUV(at: at))?.id : nil
+            if model.hoveredID != under { model.hoveredID = under }
+            setCursor(at, bounds)
+        }
+
+        func exited() {
+            model.endHover()
+            model.hoveredID = nil
             NSCursor.arrow.set()
         }
 
-        private func updateCursor(at vpUV: SIMD2<Double>, in bounds: CGRect, dragging: Bool) {
-            guard viewModel.hasAnySource else {
-                NSCursor.arrow.set()
+        private func setCursor(_ at: SIMD2<Double>, _ bounds: CGRect) {
+            if model.tool == .note || model.tool == .skip || model.tool == .measure { return NSCursor.crosshair.set() }
+            if model.stage == .split, model.tool == nil, distanceToSplit(at, bounds) < 14 {
+                return (model.transform.splitOrientation == .horizontal ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
+            }
+            if case .pan? = drag { return NSCursor.closedHand.set() }
+            if model.tool == nil, model.stage == .differences, model.difference(at: model.imageUV(at: at)) != nil { return NSCursor.pointingHand.set() }
+            (model.transform.zoom > 1.02 ? NSCursor.openHand : NSCursor.arrow).set()
+        }
+
+        func down(at point: CGPoint, _ bounds: CGRect, event: NSEvent) {
+            if event.modifierFlags.contains(.control) { return openMenu(at: point, bounds) }
+            view?.window?.makeFirstResponder(view)
+            guard model.hasBoth else { return }
+            let at = uv(point, bounds)
+            if event.clickCount == 2, model.tool == nil {
+                holdTask?.cancel()
+                drag = nil
+                model.toggleZoom(at: at)
                 return
             }
-            if viewModel.isAnnotating || viewModel.isMeasuring || viewModel.isMasking {
-                NSCursor.crosshair.set()
-                return
+            let half = model.stage == .sideBySide ? model.transform.half(at: at) : nil
+            switch model.tool {
+            case .note?, .skip?:
+                let start = place(at, half: half)
+                model.pendingNoteRect = nil
+                model.draftNoteRect = NormalizedRect(x: start.x, y: start.y, width: 0, height: 0)
+                drag = .box(start: start, half: half)
+            case .measure?:
+                let start = place(at, half: half)
+                model.draftMeasurement = MeasurementItem(startUV: start, endUV: start)
+                drag = .box(start: start, half: half)
+            default:
+                if model.stage == .split, distanceToSplit(at, bounds) < 20 || model.transform.zoom <= 1.01 {
+                    drag = .split
+                    moveSplit(at)
+                    return
+                }
+                drag = .press(start: point)
+                guard model.tool == nil, model.stage == .differences || model.stage == .motion else { return }
+                // Pressing and holding still is the same as holding Space.
+                holdTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled, let self, case .press? = self.drag else { return }
+                    self.model.isHoldingDesign = true
+                }
             }
-            if isDraggingSplit {
-                (viewModel.transform.splitOrientation == .horizontal ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
-                return
-            }
-            if isPanning {
+        }
+
+        func dragged(to point: CGPoint, _ bounds: CGRect, event: NSEvent) {
+            let at = uv(point, bounds)
+            model.hover(point: CGPoint(x: point.x, y: bounds.height - point.y), uv: at)
+            switch drag {
+            case .split?: moveSplit(at)
+            case .box(let start, let half)?:
+                var end = place(at, half: half)
+                if model.tool == .measure {
+                    if event.modifierFlags.contains(.shift) {
+                        let size = model.contentSize
+                        if abs(end.x - start.x) * Double(size.width) >= abs(end.y - start.y) * Double(size.height) { end.y = start.y } else { end.x = start.x }
+                    }
+                    model.draftMeasurement = MeasurementItem(startUV: start, endUV: end)
+                } else {
+                    model.draftNoteRect = NormalizedRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+                }
+            case .press(let start)?:
+                guard hypot(point.x - start.x, point.y - start.y) > 4, !model.isHoldingDesign, model.transform.zoom > 1.005 else { return }
+                holdTask?.cancel()
+                drag = .pan(last: point)
+            case .pan(let last)?:
+                pan(dx: point.x - last.x, dy: last.y - point.y, bounds)
+                drag = .pan(last: point)
                 NSCursor.closedHand.set()
-                return
-            }
-            if viewModel.mode == .split && !viewModel.flickerEnabled {
-                let axis = viewModel.transform.splitOrientation == .horizontal ? vpUV.y : vpUV.x
-                let axisLen = viewModel.transform.splitOrientation == .horizontal ? bounds.height : bounds.width
-                let distPx = abs(axis - viewModel.transform.splitPosition) * Double(axisLen)
-                if distPx < 16 {
-                    (viewModel.transform.splitOrientation == .horizontal ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
-                    return
-                }
-            }
-            if viewModel.transform.zoom > 1.02 && !dragging {
-                NSCursor.openHand.set()
-                return
-            }
-            NSCursor.arrow.set()
-        }
-
-        func handleMouseDown(at point: CGPoint, in bounds: CGRect, clickCount: Int, modifiers: NSEvent.ModifierFlags) {
-            attachedView?.window?.makeFirstResponder(attachedView)
-            guard viewModel.hasAnySource, bounds.width > 0, bounds.height > 0 else { return }
-            let vpUV = pointToTopLeftUV(point, in: bounds)
-
-            if clickCount == 2 && !viewModel.isAnnotating && !viewModel.isMeasuring && !viewModel.isMasking {
-                viewModel.toggleDoubleClickZoom(at: vpUV, viewportSize: bounds.size)
-                return
-            }
-
-            if viewModel.isAnnotating {
-                dragHalf = (viewModel.mode == .sideBySide) ? (vpUV.x < 0.5 ? 0 : 1) : nil
-                let imageUV = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                let clamped = SIMD2<Double>(min(max(imageUV.x, 0), 1), min(max(imageUV.y, 0), 1))
-                dragStartImageUV = clamped
-                viewModel.draftAnnotationRect = NormalizedRect(x: clamped.x, y: clamped.y, width: 0, height: 0)
-                return
-            }
-
-            if viewModel.isMasking {
-                dragHalf = (viewModel.mode == .sideBySide) ? (vpUV.x < 0.5 ? 0 : 1) : nil
-                let imageUV = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                let clamped = SIMD2<Double>(min(max(imageUV.x, 0), 1), min(max(imageUV.y, 0), 1))
-                dragStartImageUV = clamped
-                viewModel.draftIgnoreRect = NormalizedRect(x: clamped.x, y: clamped.y, width: 0, height: 0)
-                return
-            }
-
-            if viewModel.isMeasuring {
-                dragHalf = (viewModel.mode == .sideBySide) ? (vpUV.x < 0.5 ? 0 : 1) : nil
-                let imageUV = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                let clamped = SIMD2<Double>(min(max(imageUV.x, 0), 1), min(max(imageUV.y, 0), 1))
-                dragStartImageUV = clamped
-                viewModel.draftMeasurement = MeasurementItem(startUV: clamped, endUV: clamped)
-                return
-            }
-
-            if viewModel.mode == .split && !viewModel.flickerEnabled && !modifiers.contains(.option) && !modifiers.contains(.command) {
-                let axis = viewModel.transform.splitOrientation == .horizontal ? vpUV.y : vpUV.x
-                let axisLen = viewModel.transform.splitOrientation == .horizontal ? bounds.height : bounds.width
-                let distPx = abs(axis - viewModel.transform.splitPosition) * Double(axisLen)
-                if distPx < 24 || viewModel.transform.zoom <= 1.01 {
-                    isDraggingSplit = true
-                    updateSplit(vpUV: vpUV)
-                    return
-                }
-            }
-
-            if viewModel.transform.zoom > 1.005 || modifiers.contains(.option) || modifiers.contains(.command) {
-                isPanning = true
-                lastPanLocation = point
+            case nil: break
             }
         }
 
-        func handleMouseDragged(at point: CGPoint, in bounds: CGRect, modifiers: NSEvent.ModifierFlags) {
-            guard bounds.width > 0, bounds.height > 0 else { return }
-            let vpUV = pointToTopLeftUV(point, in: bounds)
-            viewModel.updateHover(
-                viewportPoint: CGPoint(x: point.x, y: bounds.height - point.y),
-                viewportUV: vpUV,
-                viewportSize: bounds.size
-            )
-
-            if viewModel.isAnnotating, let start = dragStartImageUV {
-                let current = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                let clamped = SIMD2<Double>(min(max(current.x, 0), 1), min(max(current.y, 0), 1))
-                viewModel.draftAnnotationRect = NormalizedRect(
-                    x: min(start.x, clamped.x),
-                    y: min(start.y, clamped.y),
-                    width: abs(clamped.x - start.x),
-                    height: abs(clamped.y - start.y)
-                )
-                return
+        func up(at point: CGPoint, _ bounds: CGRect) {
+            holdTask?.cancel()
+            let at = uv(point, bounds)
+            switch drag {
+            case .box?:
+                if model.tool == .measure { model.finishMeasurement() } else if let rect = model.draftNoteRect { model.finishNoteBox(rect) }
+            case .press(let start)? where hypot(point.x - start.x, point.y - start.y) <= 4 && !model.isHoldingDesign && model.tool == nil:
+                let hit = model.stage == .motion ? nil : model.difference(at: model.imageUV(at: at))
+                model.select(hit?.id == model.selectedID ? nil : hit?.id)
+            default: break
             }
+            model.isHoldingDesign = false
+            isSnapped = false
+            drag = nil
+            setCursor(at, bounds)
+        }
 
-            if viewModel.isMasking, let start = dragStartImageUV {
-                let current = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                let clamped = SIMD2<Double>(min(max(current.x, 0), 1), min(max(current.y, 0), 1))
-                viewModel.draftIgnoreRect = NormalizedRect(
-                    x: min(start.x, clamped.x),
-                    y: min(start.y, clamped.y),
-                    width: abs(clamped.x - start.x),
-                    height: abs(clamped.y - start.y)
-                )
-                return
+        private func moveSplit(_ at: SIMD2<Double>) {
+            var value = min(max(model.transform.splitOrientation == .horizontal ? at.y : at.x, 0), 1)
+            if abs(value - 0.5) < 0.008 {
+                value = 0.5
+                if !isSnapped { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+                isSnapped = true
+            } else {
+                isSnapped = false
             }
+            model.transform.splitPosition = value
+        }
 
-            if viewModel.isMeasuring, let start = dragStartImageUV {
-                let current = viewModel.viewportToImageUV(clampedSideBySideUV(vpUV), viewportSize: bounds.size)
-                var end = SIMD2<Double>(min(max(current.x, 0), 1), min(max(current.y, 0), 1))
-                if modifiers.contains(.shift) {
-                    if abs(end.x - start.x) >= abs(end.y - start.y) {
-                        end.y = start.y
-                    } else {
-                        end.x = start.x
+        private func pan(dx: CGFloat, dy: CGFloat, _ bounds: CGRect) {
+            model.glide = nil
+            var next = model.transform
+            next.pan.x += Double(dx / max(bounds.width, 1)) * (model.stage == .sideBySide && !next.isStacked ? 2 : 1)
+            next.pan.y += Double(dy / max(bounds.height, 1)) * (model.stage == .sideBySide && next.isStacked ? 2 : 1)
+            next.clampPan()
+            model.transform = next
+        }
+
+        func magnified(by amount: CGFloat, at point: CGPoint, _ bounds: CGRect) {
+            guard model.hasBoth else { return }
+            model.setZoom(model.transform.zoom * exp(Double(amount)), around: uv(point, bounds))
+        }
+
+        func scrolled(_ event: NSEvent, at point: CGPoint, _ bounds: CGRect) {
+            guard model.hasBoth else { return }
+            let scale = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
+            let dx = event.scrollingDeltaX * scale, dy = event.scrollingDeltaY * scale
+            if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
+                model.setZoom(model.transform.zoom * exp(min(max(dy, -45), 45) * 0.008), around: uv(point, bounds))
+            } else if model.transform.zoom > 1.001 {
+                pan(dx: dx, dy: dy, bounds)
+            }
+        }
+
+        // MARK: Context menu
+
+        func openMenu(at point: CGPoint, _ bounds: CGRect) {
+            guard model.hasBoth else { return }
+            let place = model.imageUV(at: uv(point, bounds))
+            var entries: [MenuEntry] = []
+            func add(_ title: String, _ run: @escaping @MainActor () -> Void) { entries.append(MenuEntry(title: title, action: run)) }
+            let model = model
+            if let difference = model.difference(at: place) {
+                add("Ignore \(difference.title)") { model.ignore(difference, movesOn: false) }
+                add(model.isEngineer ? "Copy Fix" : "Copy Description") {
+                    model.copyFix(difference)
+                    model.say("Copied.")
+                }
+                entries.append(.line)
+            }
+            if model.isEngineer, (0...1).contains(place.x), (0...1).contains(place.y), let a = model.shownA ?? model.bufferA, let b = model.shownB ?? model.bufferB {
+                let rawA = model.transform.rawUVForA(contentUV: place), rawB = model.transform.rawUVForB(contentUV: place, referenceSize: a.size)
+                for (side, color) in [("Design", a.sampleNormalized(u: rawA.x, v: rawA.y)), ("Build", b.sampleNormalized(u: rawB.x, v: rawB.y))] {
+                    add("Copy \(side) Color \(color.displayHex)") {
+                        ParityViewModel.copy(color.displayHex)
+                        model.say("Copied \(color.displayHex)")
                     }
                 }
-                viewModel.draftMeasurement = MeasurementItem(startUV: start, endUV: end)
-                return
+                entries.append(.line)
             }
-
-            if isDraggingSplit {
-                updateSplit(vpUV: vpUV)
-                return
-            }
-
-            if isPanning {
-                viewModel.cancelCameraAnimation()
-                let dx = Double(point.x - lastPanLocation.x) / Double(bounds.width)
-                let dy = Double(-(point.y - lastPanLocation.y)) / Double(bounds.height)
-                let mult = viewModel.mode == .sideBySide ? 2.0 : 1.0
-                var next = viewModel.transform
-                next.pan.x += dx * mult
-                next.pan.y += dy
-                next.clampPan()
-                viewModel.transform = next
-                lastPanLocation = point
-                NSCursor.closedHand.set()
-            }
-        }
-
-        func handleMouseUp(at point: CGPoint, in bounds: CGRect) {
-            if viewModel.isAnnotating, let rect = viewModel.draftAnnotationRect {
-                if rect.width >= 0.01 && rect.height >= 0.01 {
-                    viewModel.commitAnnotation(rect: rect)
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                }
-                viewModel.draftAnnotationRect = nil
-                dragStartImageUV = nil
-            }
-            if viewModel.isMasking, let rect = viewModel.draftIgnoreRect {
-                if rect.width >= 0.01 && rect.height >= 0.01 {
-                    viewModel.commitIgnoreRegion(rect: rect)
-                }
-                viewModel.draftIgnoreRect = nil
-                dragStartImageUV = nil
-            }
-            if viewModel.isMeasuring, let m = viewModel.draftMeasurement {
-                let dist = hypot(m.endUV.x - m.startUV.x, m.endUV.y - m.startUV.y)
-                if dist >= 0.005 {
-                    viewModel.commitMeasurement(m)
-                }
-                viewModel.draftMeasurement = nil
-                dragStartImageUV = nil
-            }
-            isDraggingSplit = false
-            isPanning = false
-            didSnapSplitCenter = false
-            dragHalf = nil
-            if bounds.width > 0, bounds.height > 0 {
-                updateCursor(at: pointToTopLeftUV(point, in: bounds), in: bounds, dragging: false)
-            }
-        }
-
-        func makeContextMenu(at point: CGPoint, in bounds: CGRect) -> NSMenu? {
-            guard viewModel.hasAnySource, bounds.width > 0, bounds.height > 0 else { return nil }
-            let vpUV = pointToTopLeftUV(point, in: bounds)
-            let imageUV = viewModel.viewportToImageUV(vpUV, viewportSize: bounds.size)
-            let menu = NSMenu()
-
-            if imageUV.x >= 0, imageUV.x <= 1, imageUV.y >= 0, imageUV.y <= 1,
-               let baseBuf = viewModel.bufferA ?? viewModel.bufferB {
-                let contentSize = viewModel.transform.contentPixelSize(referenceSize: baseBuf.size)
-                let px = min(max(Int((imageUV.x * Double(contentSize.width)).rounded(.down)), 0), max(0, contentSize.width - 1))
-                let py = min(max(Int((imageUV.y * Double(contentSize.height)).rounded(.down)), 0), max(0, contentSize.height - 1))
-                let centerUV = SIMD2<Double>((Double(px) + 0.5) / Double(max(1, contentSize.width)), (Double(py) + 0.5) / Double(max(1, contentSize.height)))
-                let rawA = viewModel.transform.rawUVForA(contentUV: centerUV)
-                let rawB = viewModel.transform.rawUVForB(contentUV: centerUV, referenceSize: baseBuf.size)
-                let colA = viewModel.bufferA?.sampleNormalized(u: rawA.x, v: rawA.y)
-                let colB = viewModel.bufferB?.sampleNormalized(u: rawB.x, v: rawB.y)
-
-                let labelA = viewModel.isEngineerMode ? "Reference A" : "Original"
-                let labelB = viewModel.isEngineerMode ? "Build B" : "Updated"
-                if let colA {
-                    let item = NSMenuItem(title: "Copy \(labelA) Color (\(colA.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = colA.displayHex
-                    menu.addItem(item)
-                }
-                if let colB {
-                    let item = NSMenuItem(title: "Copy \(labelB) Color (\(colB.displayHex))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = colB.displayHex
-                    menu.addItem(item)
-                }
-                if viewModel.isEngineerMode {
-                    let coordsStr = "\(px), \(py) px"
-                    let coordItem = NSMenuItem(title: "Copy Coordinates (\(coordsStr))", action: #selector(copyStringMenuAction(_:)), keyEquivalent: "")
-                    coordItem.target = self
-                    coordItem.representedObject = coordsStr
-                    menu.addItem(coordItem)
-                }
-                menu.addItem(.separator())
-            }
-
-            let annotate = NSMenuItem(
-                title: viewModel.isEngineerMode ? "Annotate Defect Box (A)" : "Highlight Difference (A)",
-                action: #selector(toggleAnnotateAction),
-                keyEquivalent: ""
-            )
-            annotate.target = self
-            menu.addItem(annotate)
-
-            if viewModel.isEngineerMode {
-                let mask = NSMenuItem(title: "Add Ignore Mask (G)", action: #selector(toggleMaskAction), keyEquivalent: "")
-                mask.target = self
-                menu.addItem(mask)
-            }
-
-            let fit = NSMenuItem(title: "Reset Zoom & Pan (0)", action: #selector(resetViewAction), keyEquivalent: "")
-            fit.target = self
-            menu.addItem(fit)
-
-            return menu
-        }
-
-        @objc private func copyStringMenuAction(_ sender: NSMenuItem) {
-            guard let text = sender.representedObject as? String else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            viewModel.showToast("Copied \(text)")
-        }
-
-        @objc private func toggleAnnotateAction() { viewModel.isAnnotating.toggle() }
-        @objc private func toggleMaskAction() { viewModel.isMasking.toggle() }
-        @objc private func resetViewAction() { viewModel.resetView() }
-
-        private func clampedSideBySideUV(_ vpUV: SIMD2<Double>) -> SIMD2<Double> {
-            guard viewModel.mode == .sideBySide, let half = dragHalf else { return vpUV }
-            let clampedX = (half == 0)
-                ? min(max(vpUV.x, 0.0), 0.4999)
-                : min(max(vpUV.x, 0.5001), 1.0)
-            return SIMD2<Double>(clampedX, vpUV.y)
-        }
-
-        func handleMagnify(delta: CGFloat, at point: CGPoint, in bounds: CGRect) {
-            guard viewModel.hasAnySource, bounds.width > 0, bounds.height > 0 else { return }
-            let anchorUV = pointToTopLeftUV(point, in: bounds)
-            let factor = exp(Double(delta))
-            viewModel.zoom(to: viewModel.transform.zoom * factor, aroundViewportUV: anchorUV, viewportSize: bounds.size)
-        }
-
-        func handleScroll(event: NSEvent, at point: CGPoint, in bounds: CGRect) {
-            guard viewModel.hasAnySource, bounds.width > 0, bounds.height > 0 else { return }
-            let modifiers = event.modifierFlags
-            let scale: Double = event.hasPreciseScrollingDeltas ? 1.0 : 10.0
-            let dx = min(max(Double(event.scrollingDeltaX) * scale, -80.0), 80.0)
-            let dy = min(max(Double(event.scrollingDeltaY) * scale, -45.0), 45.0)
-
-            if modifiers.contains(.option) || modifiers.contains(.command) {
-                let anchorUV = pointToTopLeftUV(point, in: bounds)
-                let factor = exp(dy * 0.008)
-                viewModel.zoom(to: viewModel.transform.zoom * factor, aroundViewportUV: anchorUV, viewportSize: bounds.size)
-            } else if viewModel.transform.zoom > 1.001 {
-                viewModel.cancelCameraAnimation()
-                let mult = viewModel.mode == .sideBySide ? 2.0 : 1.0
-                var next = viewModel.transform
-                next.pan.x += (dx / Double(bounds.width)) * mult
-                next.pan.y += (dy / Double(bounds.height))
-                next.clampPan()
-                viewModel.transform = next
-            }
-        }
-
-        private func updateSplit(vpUV: SIMD2<Double>) {
-            var value = viewModel.transform.splitOrientation == .horizontal ? vpUV.y : vpUV.x
-            value = min(max(value, 0.0), 1.0)
-            if abs(value - 0.5) < 0.012 {
-                value = 0.5
-                if !didSnapSplitCenter {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                    didSnapSplitCenter = true
-                }
-            } else {
-                didSnapSplitCenter = false
-            }
-            viewModel.transform.splitPosition = value
-        }
-
-        private func pointToTopLeftUV(_ point: CGPoint, in bounds: CGRect) -> SIMD2<Double> {
-            let u = Double(point.x / bounds.width)
-            let v = Double(1.0 - point.y / bounds.height)
-            return SIMD2<Double>(u, v)
+            add("Add Note") { model.tool = .note }
+            add("Skip an Area") { model.tool = .skip }
+            add("Copy Picture") { model.copyPicture() }
+            if model.transform.zoom > 1.01 { add("Show Whole Picture") { model.resetView() } }
+            withAnimation(Motion.quick) { model.canvasMenu = CanvasMenu(point: CGPoint(x: point.x, y: bounds.height - point.y), entries: entries) }
         }
     }
 }
 
-final class InteractiveParityMTKView: MTKView {
+final class CanvasView: MTKView {
     weak var coordinator: ComparisonCanvasView.Coordinator?
-    private var trackingAreaRef: NSTrackingArea?
+    private var tracking: NSTrackingArea?
 
     override var acceptsFirstResponder: Bool { true }
+    // The self-check clicks without taking the front from whoever works on this Mac.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { AppSettings.isVerificationRun }
+    override var focusRingMaskBounds: NSRect { .zero }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingAreaRef {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self)
         addTrackingArea(area)
-        trackingAreaRef = area
+        tracking = area
     }
 
-    override func layout() {
-        super.layout()
-        coordinator?.handleViewportResize(bounds.size)
-    }
-
-    func syncProMotionDisplayCadence() {
-        let displayFPS = window?.screen?.maximumFramesPerSecond ?? 120
-        let targetFPS = max(120, displayFPS)
-        if preferredFramesPerSecond != targetFPS {
-            preferredFramesPerSecond = targetFPS
-        }
-        if let metalLayer = layer as? CAMetalLayer {
-            metalLayer.displaySyncEnabled = true
-        }
+    func matchDisplayRate() {
+        preferredFramesPerSecond = max(120, window?.screen?.maximumFramesPerSecond ?? 120)
+        (layer as? CAMetalLayer)?.displaySyncEnabled = true
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        syncProMotionDisplayCadence()
+        matchDisplayRate()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        syncProMotionDisplayCadence()
+        matchDisplayRate()
         setNeedsDisplay(bounds)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let loc = convert(event.locationInWindow, from: nil)
-        return coordinator?.makeContextMenu(at: loc, in: bounds)
-    }
+    private func place(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
-    override func mouseMoved(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleMouseMoved(at: loc, in: bounds)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        coordinator?.handleMouseExited()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleMouseDown(at: loc, in: bounds, clickCount: event.clickCount, modifiers: event.modifierFlags)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleMouseDragged(at: loc, in: bounds, modifiers: event.modifierFlags)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleMouseUp(at: loc, in: bounds)
-    }
-
-    override func magnify(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleMagnify(delta: event.magnification, at: loc, in: bounds)
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let loc = convert(event.locationInWindow, from: nil)
-        coordinator?.handleScroll(event: event, at: loc, in: bounds)
-    }
+    override func rightMouseDown(with event: NSEvent) { coordinator?.openMenu(at: place(event), bounds) }
+    override func mouseMoved(with event: NSEvent) { coordinator?.moved(to: place(event), bounds) }
+    override func mouseExited(with event: NSEvent) { coordinator?.exited() }
+    override func mouseDown(with event: NSEvent) { coordinator?.down(at: place(event), bounds, event: event) }
+    override func mouseDragged(with event: NSEvent) { coordinator?.dragged(to: place(event), bounds, event: event) }
+    override func mouseUp(with event: NSEvent) { coordinator?.up(at: place(event), bounds) }
+    override func magnify(with event: NSEvent) { coordinator?.magnified(by: event.magnification, at: place(event), bounds) }
+    override func scrollWheel(with event: NSEvent) { coordinator?.scrolled(event, at: place(event), bounds) }
 }

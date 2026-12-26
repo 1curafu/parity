@@ -36,6 +36,10 @@ public struct ParitySessionDocument: Equatable, Codable, Sendable {
     public var timelineLoopEnd: Int?
     public var embeddedPNGDataA: Data?
     public var embeddedPNGDataB: Data?
+    /// The motion difference is not an area, so its ignored state is kept separately.
+    public var isMotionIgnored: Bool
+    public var motionNote: String
+    public var isMotionImportant: Bool
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
@@ -67,7 +71,10 @@ public struct ParitySessionDocument: Equatable, Codable, Sendable {
         timelineLoopStart: Int? = nil,
         timelineLoopEnd: Int? = nil,
         embeddedPNGDataA: Data? = nil,
-        embeddedPNGDataB: Data? = nil
+        embeddedPNGDataB: Data? = nil,
+        isMotionIgnored: Bool = false,
+        motionNote: String = "",
+        isMotionImportant: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.savedAt = savedAt
@@ -99,6 +106,9 @@ public struct ParitySessionDocument: Equatable, Codable, Sendable {
         self.timelineLoopEnd = timelineLoopEnd
         self.embeddedPNGDataA = embeddedPNGDataA
         self.embeddedPNGDataB = embeddedPNGDataB
+        self.isMotionIgnored = isMotionIgnored
+        self.motionNote = motionNote
+        self.isMotionImportant = isMotionImportant
     }
 
     public init(from decoder: Decoder) throws {
@@ -133,6 +143,9 @@ public struct ParitySessionDocument: Equatable, Codable, Sendable {
         self.timelineLoopEnd = try c.decodeIfPresent(Int.self, forKey: .timelineLoopEnd)
         self.embeddedPNGDataA = try c.decodeIfPresent(Data.self, forKey: .embeddedPNGDataA)
         self.embeddedPNGDataB = try c.decodeIfPresent(Data.self, forKey: .embeddedPNGDataB)
+        self.isMotionIgnored = try c.decodeIfPresent(Bool.self, forKey: .isMotionIgnored) ?? false
+        self.motionNote = try c.decodeIfPresent(String.self, forKey: .motionNote) ?? ""
+        self.isMotionImportant = try c.decodeIfPresent(Bool.self, forKey: .isMotionImportant) ?? false
     }
 
     public func encodeJSON() throws -> Data {

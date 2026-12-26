@@ -189,6 +189,43 @@ public struct MotionTimeline: Equatable, Sendable {
         return curve.firstIndex(of: maxVal)
     }
 
+    /// Where the moving part of one side is on every frame. What moves differs from the first frame and from
+    /// the last one, so its place is where both areas overlap. Nothing on frames where nothing moves yet.
+    public static func movingBounds(in frames: [CapturedFrame], grid: Int = 120) -> [NormalizedRect?] {
+        guard let first = frames.first?.buffer, let last = frames.last?.buffer, frames.count > 1, !first.isEmpty else { return frames.map { _ in nil } }
+        let columns = min(grid, first.width), rows = min(max(1, Int(Double(grid) * Double(first.height) / Double(max(1, first.width)))), grid * 3, first.height)
+        func samples(_ buffer: PixelBuffer) -> [RGBAColor] {
+            (0..<rows).flatMap { y in (0..<columns).map { x in buffer.sampleNormalized(u: (Double(x) + 0.5) / Double(columns), v: (Double(y) + 0.5) / Double(rows)) } }
+        }
+        func bounds(_ a: [RGBAColor], _ b: [RGBAColor]) -> NormalizedRect? {
+            var left = columns, right = -1, top = rows, bottom = -1
+            for y in 0..<rows {
+                for x in 0..<columns {
+                    let p = a[y * columns + x], q = b[y * columns + x]
+                    guard abs(Int(p.r) - Int(q.r)) + abs(Int(p.g) - Int(q.g)) + abs(Int(p.b) - Int(q.b)) > 12 else { continue }
+                    left = min(left, x)
+                    right = max(right, x)
+                    top = min(top, y)
+                    bottom = max(bottom, y)
+                }
+            }
+            guard right >= left else { return nil }
+            return NormalizedRect(
+                x: Double(left) / Double(columns), y: Double(top) / Double(rows),
+                width: Double(right - left + 1) / Double(columns), height: Double(bottom - top + 1) / Double(rows)
+            )
+        }
+        let start = samples(first), end = samples(last)
+        return frames.map { frame in
+            let now = samples(frame.buffer)
+            guard let moved = bounds(now, start) else { return nil }
+            guard let left = bounds(now, end) else { return moved }
+            let x = max(moved.minX, left.minX), y = max(moved.minY, left.minY)
+            let width = min(moved.maxX, left.maxX) - x, height = min(moved.maxY, left.maxY) - y
+            return width > 0 && height > 0 ? NormalizedRect(x: x, y: y, width: width, height: height) : moved
+        }
+    }
+
     private func clampIndex(_ index: Int, count: Int) -> Int {
         min(max(index, 0), max(0, count - 1))
     }

@@ -318,21 +318,21 @@ public enum DemoPairGenerator {
         return PixelBuffer(width: width, height: height, bytes: bytes)
     }
 
-    private static func cgColor(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {
+    static func cgColor(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {
         let r = CGFloat((hex >> 16) & 0xFF) / 255.0
         let g = CGFloat((hex >> 8) & 0xFF) / 255.0
         let b = CGFloat(hex & 0xFF) / 255.0
         return CGColor(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
-    private static func fillRoundedRect(_ ctx: CGContext, rect: CGRect, radius: CGFloat, color: CGColor) {
+    static func fillRoundedRect(_ ctx: CGContext, rect: CGRect, radius: CGFloat, color: CGColor) {
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         ctx.addPath(path)
         ctx.setFillColor(color)
         ctx.fillPath()
     }
 
-    private static func strokeRoundedRect(_ ctx: CGContext, rect: CGRect, radius: CGFloat, lineWidth: CGFloat, color: CGColor) {
+    static func strokeRoundedRect(_ ctx: CGContext, rect: CGRect, radius: CGFloat, lineWidth: CGFloat, color: CGColor) {
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         ctx.addPath(path)
         ctx.setStrokeColor(color)
@@ -340,9 +340,9 @@ public enum DemoPairGenerator {
         ctx.strokePath()
     }
 
-    private enum FontWeight { case regular, medium, semibold, bold }
+    enum FontWeight { case regular, medium, semibold, bold }
 
-    private static func drawText(
+    static func drawText(
         _ ctx: CGContext,
         text: String,
         at origin: CGPoint,

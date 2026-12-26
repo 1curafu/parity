@@ -8,11 +8,11 @@ Parity separates its pure analytical engine (`ParityCore`) from the macOS render
 │                                                                            │
 │  ┌──────────────────────┐  ┌──────────────────────┐  ┌──────────────────┐  │
 │  │  Capture & Loaders   │  │   Metal 120Hz GPU    │  │  SwiftUI Chrome  │  │
-│  │  • ScreenCaptureKit  │─▶│  • ParityShaders.msl │─▶│  • Unified Bar   │  │
-│  │  • WKWebView Proto   │  │  • On-Demand MTKView │  │  • Motion Dock   │  │
-│  │  • AVAssetReader     │  │  • Ping-Pong Tex     │  │  • AI Inspector  │  │
-│  │  • Apple Vision OCR  │  │  • CVD Simulation    │  │  • 8× Loupe HUD  │  │
-│  └──────────┬───────────┘  └──────────────────────┘  │  • Playbook (⌘/) │  │
+│  │  • ScreenCaptureKit  │─▶│  • ParityShaders.msl │─▶│  • Words & list  │  │
+│  │  • WKWebView Proto   │  │  • On-Demand MTKView │  │  • One ruler     │  │
+│  │  • AVAssetReader     │  │  • Ping-Pong Tex     │  │  • Tools, report │  │
+│  │  • Apple Vision OCR  │  │  • CVD Simulation    │  │  • Loupe         │  │
+│  └──────────┬───────────┘  └──────────────────────┘  │  • Guide, help   │  │
 │             │                                        └────────┬─────────┘  │
 └─────────────┼─────────────────────────────────────────────────┼────────────┘
               ▼                                                 ▼
@@ -41,13 +41,14 @@ Parity separates its pure analytical engine (`ParityCore`) from the macOS render
 Zero AppKit, SwiftUI, Metal, or ScreenCaptureKit dependencies (uses Foundation + CoreGraphics/ImageIO only).
 - **Deterministic & Fast:** Multi-threaded `DispatchQueue.concurrentPerform` analysis with exact CIE76 / CIEDE2000 Lab ΔE, alpha-aware PSNR, SSIM, corner-radius estimation, WCAG contrast measurement, ignore masks, and antialiasing filtering.
 - **Post-Warp Disentanglement:** Local edge-gradient NCC recovers `±36px` element shifts and warps Build B before measuring color drift so pure spacing bugs never hallucinate wrong color tokens.
-- **Testability:** All invariants run headlessly via `swift test` (39 unit, hardening & live Metal GPU tests in `Tests/ParityCoreTests`).
+- **Testability:** All invariants run headlessly via `swift test` (unit, hardening & live Metal GPU tests in `Tests/ParityCoreTests`).
 
 ### 2. `Sources/ParityApp/Metal`
-- **`ParityShaders.msl`** implements all GPU comparison modes in a 160-byte aligned uniform layout compiled on-device via `MTLDevice.makeLibrary(source:)`:
-  - Split Curtain (vertical/horizontal with crisp hairline divider)
-  - Onion-Skin (Alpha & Difference) and monotonic Flicker A↔B
-  - Exact D65 CIE76 L\*a\*b\* Diff Heatmap calibrated for both Dark and Light Mode
+- **`ParityShaders.msl`** implements all GPU comparison modes in a 192-byte aligned uniform layout compiled on-device via `MTLDevice.makeLibrary(source:)`:
+  - Differences: matching pixels fade to a pale trace, difference areas keep the build's color or become a heat map
+  - Split (vertical/horizontal with crisp hairline divider)
+  - Overlay (blend and subtract) and monotonic blinking between design and build
+  - Exact D65 CIE76 L\*a\*b\* distance, identical to `ColorMath` in the core
   - Side-by-Side synchronized viewport
   - Real-time Machado color-vision deficiency (Protanopia, Deuteranopia, Tritanopia, Achromatopsia)
   - Clean studio backdrop outside image bounds (transparency checkerboard rendered strictly inside image bounds)

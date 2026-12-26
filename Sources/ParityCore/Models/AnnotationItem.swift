@@ -135,6 +135,13 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
     /// Optional estimated corner radius (in pixels) for rectangular UI components inside this region.
     public var cornerRadiusA: Int?
     public var cornerRadiusB: Int?
+    /// Bounds of the element inside this region on each side, in design content pixels.
+    /// Only set when both sides are fully inside the region, so they are safe to compare.
+    public var contentBoundsA: PixelRect?
+    public var contentBoundsB: PixelRect?
+    /// The area shows something else, such as other digits. A shift or a color between two
+    /// different things means nothing, so neither is reported.
+    public var showsOtherContent: Bool?
 
     public var displayColorA: RGBAColor {
         dominantChangedColorA ?? averageColorA
@@ -212,7 +219,9 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
         tokenNameA: String? = nil,
         tokenNameB: String? = nil,
         cornerRadiusA: Int? = nil,
-        cornerRadiusB: Int? = nil
+        cornerRadiusB: Int? = nil,
+        contentBoundsA: PixelRect? = nil,
+        contentBoundsB: PixelRect? = nil
     ) {
         self.matchPercentage = finiteClamp(matchPercentage, 0, 100)
         self.changedPixels = max(0, changedPixels)
@@ -235,6 +244,34 @@ public struct RegionDiffMetrics: Equatable, Codable, Sendable {
         self.tokenNameB = tokenNameB
         self.cornerRadiusA = cornerRadiusA
         self.cornerRadiusB = cornerRadiusB
+        self.contentBoundsA = contentBoundsA
+        self.contentBoundsB = contentBoundsB
+    }
+
+    /// The same measurements seen from the other side, used when design and build are swapped.
+    public func swapped() -> RegionDiffMetrics {
+        var m = self
+        m.averageColorA = averageColorB
+        m.averageColorB = averageColorA
+        m.dominantChangedColorA = dominantChangedColorB
+        m.dominantChangedColorB = dominantChangedColorA
+        m.estimatedShiftX = estimatedShiftX.map { -$0 }
+        m.estimatedShiftY = estimatedShiftY.map { -$0 }
+        m.contrastRatioA = contrastRatioB
+        m.contrastRatioB = contrastRatioA
+        m.apcaContrastA = apcaContrastB
+        m.apcaContrastB = apcaContrastA
+        m.tokenNameA = tokenNameB
+        m.tokenNameB = tokenNameA
+        m.cornerRadiusA = cornerRadiusB
+        m.cornerRadiusB = cornerRadiusA
+        m.contentBoundsA = contentBoundsB
+        m.contentBoundsB = contentBoundsA
+        if let ocr = ocrDiffSummary {
+            let parts = ocr.components(separatedBy: " → ")
+            m.ocrDiffSummary = parts.count == 2 ? "\(parts[1]) → \(parts[0])" : nil
+        }
+        return m
     }
 }
 
@@ -248,6 +285,16 @@ public struct AnnotationItem: Identifiable, Equatable, Codable, Sendable {
     public var metrics: RegionDiffMetrics?
     public var frameIndex: Int?
     public var createdAt: Date
+    /// Wording recognised inside the area on each side. An empty string means "looked, found none".
+    public var textA: String?
+    public var textB: String?
+    /// The person chose to leave this difference as it is.
+    public var isIgnored: Bool?
+    /// Drawn by a person to carry a note, not found by the comparison. False on a found area whose
+    /// `note` was written in this version, because older files used the text alone to mark a note.
+    public var isNote: Bool?
+    /// The person marked this difference as one that matters.
+    public var isImportant: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -258,7 +305,12 @@ public struct AnnotationItem: Identifiable, Equatable, Codable, Sendable {
         rect: NormalizedRect,
         metrics: RegionDiffMetrics? = nil,
         frameIndex: Int? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        textA: String? = nil,
+        textB: String? = nil,
+        isIgnored: Bool? = nil,
+        isNote: Bool? = nil,
+        isImportant: Bool? = nil
     ) {
         self.id = id
         self.index = max(1, index)
@@ -269,6 +321,38 @@ public struct AnnotationItem: Identifiable, Equatable, Codable, Sendable {
         self.metrics = metrics
         self.frameIndex = frameIndex
         self.createdAt = createdAt
+        self.textA = textA
+        self.textB = textB
+        self.isIgnored = isIgnored
+        self.isNote = isNote
+        self.isImportant = isImportant
+    }
+
+    public func swapped() -> AnnotationItem {
+        var item = self
+        item.metrics = metrics?.swapped()
+        item.textA = textB
+        item.textB = textA
+        return item
+    }
+}
+
+extension AnnotationItem {
+    /// Items of files from earlier versions. Whatever had a text was a note then, but the scan wrote texts
+    /// too, "Text: \u{201C}a\u{201D} \u{2192} \u{201C}b\u{201D} \u{00B7} ", in front of what a person had written.
+    public func migrated() -> AnnotationItem {
+        guard isNote == nil else { return self }
+        var item = self
+        while item.note.hasPrefix("Text:") {
+            guard let end = item.note.range(of: " \u{00B7} ") else {
+                item.note = ""
+                break
+            }
+            item.note = String(item.note[end.upperBound...])
+        }
+        item.note = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.isNote = item.note.isEmpty ? nil : true
+        return item
     }
 }
 
@@ -313,10 +397,10 @@ public struct ComponentCheckItem: Identifiable, Equatable, Codable, Sendable {
     }
 
     public static let defaultChecklist: [ComponentCheckItem] = [
-        ComponentCheckItem(name: "Layout & Spacing"),
-        ComponentCheckItem(name: "Typography & Contrast"),
-        ComponentCheckItem(name: "Colors & Surfaces"),
-        ComponentCheckItem(name: "Radii, Borders & Icons"),
-        ComponentCheckItem(name: "Motion & Reduced Motion"),
+        ComponentCheckItem(name: "Layout and spacing"),
+        ComponentCheckItem(name: "Text and contrast"),
+        ComponentCheckItem(name: "Colors and surfaces"),
+        ComponentCheckItem(name: "Corners, borders and icons"),
+        ComponentCheckItem(name: "Movement"),
     ]
 }
