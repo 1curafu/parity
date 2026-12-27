@@ -144,7 +144,7 @@ final class ParityViewModel {
     @ObservationIgnored var shownA: PixelBuffer?
     @ObservationIgnored var shownB: PixelBuffer?
     /// What a side is doing while it loads, and why it failed if it did.
-    var loading: [SourceSlot: String] = [:] { didSet { tellAgain(\.loading) } }
+    var loading: [SourceSlot: String] = [:] { didSet { tellAgain(\.loading); stayAwake() } }
     var loadErrors: [SourceSlot: String] = [:] { didSet { tellAgain(\.loadErrors) } }
     var trimPresetA: WindowTrimPreset = .none
     var trimPresetB: WindowTrimPreset = .none
@@ -193,7 +193,7 @@ final class ParityViewModel {
     var relation = PictureRelation.comparable { didSet { tellAgain(\.relation) } }
     /// Set when the person asked to compare two screens that look unrelated.
     var comparesAnyway = false { didSet { tellAgain(\.comparesAnyway) } }
-    var isScanning = false
+    var isScanning = false { didSet { stayAwake() } }
     /// The first scan of this pair has finished, so "Matches the design" may be said.
     var hasScanned = false { didSet { tellAgain(\.hasScanned) } }
     var reloadOutcome: ReloadOutcome? { didSet { tellAgain(\.reloadOutcome) } }
@@ -240,7 +240,7 @@ final class ParityViewModel {
     var divergence: [Double] = []
     var isPlaying = false { didSet { tellAgain(\.isPlaying); updateRenderingCadence() } }
     var playbackSpeed = 1.0
-    var isRecording = false { didSet { tellAgain(\.isRecording) } }
+    var isRecording = false { didSet { tellAgain(\.isRecording); stayAwake() } }
 
     // MARK: Window
 
@@ -262,7 +262,7 @@ final class ParityViewModel {
     var isRefreshingWindows = false
     var status: StatusMessage? { didSet { tellAgain(\.status) } }
     var guideStep: Int? { didSet { tellAgain(\.guideStep) } }
-    var isExporting = false { didSet { tellAgain(\.isExporting) } }
+    var isExporting = false { didSet { tellAgain(\.isExporting); stayAwake() } }
     var canUndo = false
     var canRedo = false
     var recents: [RecentComparison] = RecentComparison.load()
@@ -319,6 +319,22 @@ final class ParityViewModel {
     /// From a link of the command line. Otherwise the size in Settings counts.
     @ObservationIgnored var linkWebSize: (width: Int, height: Int, scale: Double)?
     @ObservationIgnored var isReady = false
+
+    // MARK: Working in the background
+
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
+
+    /// People switch to Figma or the Simulator while a comparison is running. macOS slows down an app
+    /// whose window is covered, and seconds would become minutes. So it is told while there is work.
+    private func stayAwake() {
+        let isWorking = isScanning || !loading.isEmpty || isExporting || isRecording
+        if isWorking, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Comparing pictures")
+        } else if !isWorking, let running = activity {
+            ProcessInfo.processInfo.endActivity(running)
+            activity = nil
+        }
+    }
 
     // MARK: Telling views
 

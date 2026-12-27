@@ -59,29 +59,37 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        styled
+        followingSettings
             .modifier(GuideSteps(model: model))
             .navigationTitle(model.title)
-            .onAppear {
-                if model.hasBoth {
-                    showsCanvas = true
-                    return
-                }
-                // The stack rests for a moment, then the sheets come apart.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(AppSettings.isVerificationRun ? 0 : 260))
-                    withAnimation(Motion.sheets) { isJoined = model.hasBoth }
-                }
+            .onAppear(perform: appear)
+            .onChange(of: model.hasBoth) { _, hasBoth in
+                if hasBoth { join() } else { part() }
             }
-            .onChange(of: model.hasBoth) { _, hasBoth in hasBoth ? join() : part() }
+            .onChange(of: model.selectedID) { model.selectFirstIfNarrow() }
+            .onChange(of: model.menuState) { FrontWindow.shared.refresh() }
+    }
+
+    private func appear() {
+        if model.hasBoth {
+            showsCanvas = true
+            return
+        }
+        // The stack rests for a moment, then the sheets come apart.
+        Task {
+            try? await Task.sleep(for: .milliseconds(AppSettings.isVerificationRun ? 0 : 260))
+            withAnimation(Motion.sheets) { isJoined = model.hasBoth }
+        }
+    }
+
+    private var followingSettings: some View {
+        styled
             .onChange(of: canvasScheme, initial: true) { _, scheme in model.isLightMode = scheme == .light }
             .onChange(of: model.settings.backdrop) { model.syncRenderer() }
             .onChange(of: model.settings.ignoresAntialiasing) { model.scan() }
             .onChange(of: model.settings.tokenSource) { model.scan() }
             .onChange(of: model.settings.colorFormula) { model.rebuildReport() }
             .onChange(of: model.settings.workspaceMode) { _, mode in model.setMode(mode, remember: false) }
-            .onChange(of: model.selectedID) { model.selectFirstIfNarrow() }
-            .onChange(of: model.menuState) { FrontWindow.shared.refresh() }
     }
 
     /// The layout with the manners all its parts share.
