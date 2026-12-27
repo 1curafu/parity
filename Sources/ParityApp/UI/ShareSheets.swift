@@ -72,23 +72,36 @@ struct ReportSheet: View {
     }
 
     private var numbered: some View {
-        let places = model.report.shown.compactMap { d in (d.buildRect ?? d.rect).map { (number: d.number, y: $0.minY + min($0.height / 2, 0.03)) } }
-            + model.report.notes.map { (number: $0.number, y: $0.rect.minY + min($0.rect.height / 2, 0.03)) }
-        return Palette.fill
+        Palette.fill
             .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high) } }
             .aspectRatio(max(0.05, model.contentSize.aspectRatio), contentMode: .fit)
             .overlay { Rectangle().strokeBorder(Palette.hair, lineWidth: 1) }
             .overlay {
                 GeometryReader { geometry in
-                    ForEach(NumberMark.group(places.map { ($0.number, $0.y * geometry.size.height) }, gap: 17)) { mark in
-                        Text(mark.label).font(.system(size: 14)).monospacedDigit().foregroundStyle(Palette.soft).fixedSize()
-                            .frame(width: 60, height: 18, alignment: .trailing)
-                            .offset(x: -72, y: mark.middle - 9)
-                        if mark.isRange { Rectangle().fill(Palette.ghost).frame(width: 1, height: mark.to - mark.from).offset(x: -6, y: mark.from) }
-                    }
+                    ForEach(marks(height: geometry.size.height)) { mark in label(mark) }
                 }
             }
             .accessibilityHidden(true)
+    }
+
+    /// The number of each difference and note at its height. A tall area is numbered at its first row.
+    private func marks(height: CGFloat) -> [NumberMark] {
+        var places: [(number: Int, y: Double)] = []
+        for difference in model.report.shown {
+            guard let rect = difference.buildRect ?? difference.rect else { continue }
+            places.append((difference.number, (rect.minY + min(rect.height / 2, 0.03)) * height))
+        }
+        for note in model.report.notes { places.append((note.number, (note.rect.minY + min(note.rect.height / 2, 0.03)) * height)) }
+        return NumberMark.group(places, gap: 17)
+    }
+
+    @ViewBuilder private func label(_ mark: NumberMark) -> some View {
+        Text(mark.label).font(.system(size: 14)).monospacedDigit().foregroundStyle(Palette.soft).fixedSize()
+            .frame(width: 60, height: 18, alignment: .trailing)
+            .offset(x: -72, y: mark.middle - 9)
+        if mark.isRange {
+            Rectangle().fill(Palette.ghost).frame(width: 1, height: mark.to - mark.from).offset(x: -6, y: mark.from)
+        }
     }
 }
 

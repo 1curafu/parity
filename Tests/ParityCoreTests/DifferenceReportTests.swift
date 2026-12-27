@@ -340,8 +340,15 @@ struct DifferenceReportTests {
     func numberMarks() {
         let far = NumberMark.group([(1, 10), (2, 60), (12, 61), (3, 90)], gap: 18)
         #expect(far.map(\.label) == ["1", "2, 12", "3"])
-        let close = NumberMark.group([(1, 0)] + (2...11).map { ($0, Double($0) * 12 + 40) } + (12...21).map { ($0, Double($0 - 10) * 12 + 40) }, gap: 18)
-        #expect(close.map(\.label) == ["1", "2\u{2013}21"])
+        // Two columns of ten at the same heights, and one alone at the top.
+        var places: [(number: Int, y: Double)] = [(1, 0)]
+        for number in 2...21 {
+            let row = number > 11 ? number - 10 : number
+            places.append((number, Double(row) * 12 + 40))
+        }
+        let close: [NumberMark] = NumberMark.group(places, gap: 18)
+        let labels: [String] = close.map { $0.label }
+        #expect(labels == ["1", "2\u{2013}21"])
         #expect(close[1].from == 64 && close[1].to == 172)
         #expect(NumberMark.group([(10, 5), (11, 5), (12, 5)], gap: 18).map(\.label) == ["10\u{2013}12"])
         #expect(NumberMark.group([], gap: 18).isEmpty)

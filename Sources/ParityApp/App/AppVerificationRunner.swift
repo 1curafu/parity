@@ -58,7 +58,10 @@ enum AppVerificationRunner {
     }
 
     private static func settled(_ model: ParityViewModel) async {
-        await wait("Scan", for: 90) { model.hasScanned && !model.isScanning && model.loading.isEmpty && (model.isUnrelated || model.items.allSatisfy { $0.isNote == true || $0.textA != nil }) }
+        await wait("Scan", for: 90) {
+            guard model.hasScanned, !model.isScanning, model.loading.isEmpty else { return false }
+            return model.isUnrelated || !model.items.contains { $0.isNote != true && $0.textA == nil }
+        }
         await pause(1.6)
     }
 

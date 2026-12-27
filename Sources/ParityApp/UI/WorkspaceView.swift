@@ -59,64 +59,82 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let plan = WindowPlan(size: geometry.size, isAdjusting: model.isAdjusting && model.hasBoth, headerHeight: headerHeight, cardHeight: cardHeight)
-            ZStack(alignment: .topLeading) {
-                Palette.ground
-                TopBar(model: model, plan: plan)
-                stage(plan)
-                if !showsCanvas { StartSheets(model: model, plan: plan, isJoined: isJoined).transition(.opacity) }
-                if plan.isNarrow { narrow(plan) } else {
-                    WordColumn(model: model)
-                        .frame(width: WindowPlan.columnWidth, height: max(100, plan.size.height - WindowPlan.top - 34), alignment: .topLeading)
-                        .offset(x: WindowPlan.columnX, y: WindowPlan.top)
-                    if model.hasBoth {
-                        SideTools(model: model, plan: plan)
-                            .frame(width: plan.toolsWidth, height: max(100, plan.size.height - WindowPlan.top - 20), alignment: .top)
-                            .offset(x: plan.size.width - 28 - plan.toolsWidth, y: WindowPlan.top)
-                            .transition(.opacity)
-                    }
+        styled
+            .modifier(GuideSteps(model: model))
+            .navigationTitle(model.title)
+            .onAppear {
+                if model.hasBoth {
+                    showsCanvas = true
+                    return
+                }
+                // The stack rests for a moment, then the sheets come apart.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(AppSettings.isVerificationRun ? 0 : 260))
+                    withAnimation(Motion.sheets) { isJoined = model.hasBoth }
                 }
             }
-            .overlayPreferenceValue(RowPlaces.self) { places in
-                if showsCanvas { LeadLines(model: model, plan: plan, places: places) }
-            }
-            .animation(Motion.panel, value: plan.toolsWidth)
-            .onChange(of: plan.isNarrow, initial: true) { _, isNarrow in
-                model.isNarrow = isNarrow
-                model.selectFirstIfNarrow()
-            }
+            .onChange(of: model.hasBoth) { _, hasBoth in hasBoth ? join() : part() }
+            .onChange(of: canvasScheme, initial: true) { _, scheme in model.isLightMode = scheme == .light }
+            .onChange(of: model.settings.backdrop) { model.syncRenderer() }
+            .onChange(of: model.settings.ignoresAntialiasing) { model.scan() }
+            .onChange(of: model.settings.tokenSource) { model.scan() }
+            .onChange(of: model.settings.colorFormula) { model.rebuildReport() }
+            .onChange(of: model.settings.workspaceMode) { _, mode in model.setMode(mode, remember: false) }
+            .onChange(of: model.selectedID) { model.selectFirstIfNarrow() }
+            .onChange(of: model.menuState) { FrontWindow.shared.refresh() }
+    }
+
+    /// The layout with the manners all its parts share.
+    private var styled: some View {
+        layout
+            .overlay { sheets }
+            .popupHost()
+            .font(.system(size: 15))
+            .foregroundStyle(Palette.ink)
+            .buttonStyle(.word)
+            .toggleStyle(.kit)
+            .tint(Palette.accent)
+            .ignoresSafeArea()
+    }
+
+    private var layout: some View {
+        GeometryReader { geometry in
+            let plan = WindowPlan(size: geometry.size, isAdjusting: model.isAdjusting && model.hasBoth, headerHeight: headerHeight, cardHeight: cardHeight)
+            parts(plan)
+                .overlayPreferenceValue(RowPlaces.self) { places in
+                    if showsCanvas { LeadLines(model: model, plan: plan, places: places) }
+                }
+                .animation(Motion.panel, value: plan.toolsWidth)
+                .onChange(of: plan.isNarrow, initial: true) { _, isNarrow in
+                    model.isNarrow = isNarrow
+                    model.selectFirstIfNarrow()
+                }
         }
-        .overlay { sheets }
-        .popupHost()
-        .font(.system(size: 15))
-        .foregroundStyle(Palette.ink)
-        .buttonStyle(.word)
-        .toggleStyle(.kit)
-        .tint(Palette.accent)
-        .ignoresSafeArea()
-        .modifier(GuideSteps(model: model))
-        .navigationTitle(model.title)
-        .onAppear {
-            if model.hasBoth {
-                showsCanvas = true
-                return
-            }
-            // The stack rests for a moment, then the sheets come apart.
-            Task {
-                try? await Task.sleep(for: .milliseconds(AppSettings.isVerificationRun ? 0 : 260))
-                withAnimation(Motion.sheets) { isJoined = model.hasBoth }
-            }
+    }
+
+    private func parts(_ plan: WindowPlan) -> some View {
+        ZStack(alignment: .topLeading) {
+            Palette.ground
+            TopBar(model: model, plan: plan)
+            stage(plan)
+            if !showsCanvas { StartSheets(model: model, plan: plan, isJoined: isJoined).transition(.opacity) }
+            if plan.isNarrow { narrow(plan) } else { columns(plan) }
         }
-        .onChange(of: model.hasBoth) { _, hasBoth in hasBoth ? join() : part() }
-        .onChange(of: canvasScheme, initial: true) { _, scheme in model.isLightMode = scheme == .light }
-        .onChange(of: model.settings.backdrop) { model.syncRenderer() }
-        .onChange(of: model.settings.ignoresAntialiasing) { model.scan() }
-        .onChange(of: model.settings.tokenSource) { model.scan() }
-        .onChange(of: model.settings.colorFormula) { model.rebuildReport() }
-        .onChange(of: model.settings.workspaceMode) { _, mode in model.setMode(mode, remember: false) }
-        .onChange(of: model.selectedID) { model.selectFirstIfNarrow() }
-        .onChange(of: model.menuState) { FrontWindow.shared.refresh() }
+    }
+
+    // MARK: Two columns
+
+    @ViewBuilder private func columns(_ plan: WindowPlan) -> some View {
+        let room = plan.size.height - WindowPlan.top
+        WordColumn(model: model)
+            .frame(width: WindowPlan.columnWidth, height: max(100, room - 34), alignment: .topLeading)
+            .offset(x: WindowPlan.columnX, y: WindowPlan.top)
+        if model.hasBoth {
+            SideTools(model: model, plan: plan)
+                .frame(width: plan.toolsWidth, height: max(100, room - 20), alignment: .top)
+                .offset(x: plan.size.width - 28 - plan.toolsWidth, y: WindowPlan.top)
+                .transition(.opacity)
+        }
     }
 
     // MARK: The sheet of paper
