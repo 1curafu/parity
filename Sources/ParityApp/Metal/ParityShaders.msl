@@ -6,7 +6,7 @@ struct VertexOut {
     float2 uv;
 };
 
-// Exact 160-byte 16-byte-aligned layout mirrored in MetalComparisonRenderer.swift
+// Exact 192-byte 16-byte-aligned layout mirrored in MetalComparisonRenderer.swift
 struct ParityUniforms {
     float2 viewportSize;       // 0
     float2 texASize;           // 8
@@ -22,9 +22,9 @@ struct ParityUniforms {
     float  diffAmplification;  // 92
     float  buildScale;         // 96
     float  flickerShowB;       // 100
-    uint   mode;               // 104 (0=split, 1=onion, 2=heatmap, 3=sideBySide)
-    uint   splitHorizontal;    // 108
-    uint   onionDifference;    // 112
+    uint   mode;               // 104 (0=split, 1=overlay, 2=differences, 3=sideBySide)
+    uint   splitHorizontal;    // 108 (split: line lies flat; side by side: the halves lie above each other)
+    uint   onionDifference;    // 112 (overlay: show the difference; differences: show a heat map)
     uint   flickerEnabled;     // 116
     uint   hasTexA;            // 120
     uint   hasTexB;            // 124
@@ -35,7 +35,12 @@ struct ParityUniforms {
     uint   backdropMode;       // 144 (0=auto, 1=dark, 2=light, 3=checker)
     uint   colorBlindMode;     // 148 (0=none, 1=protan, 2=deutan, 3=tritan, 4=mono)
     float  backingScale;       // 152 (1.0/2.0/3.0 Retina backing scale)
-    uint   ignoreCount;        // 156 (0..16 ignore rects in buffer(1))
+    uint   ignoreCount;        // 156 (areas not checked at all, first in buffer(1))
+    uint   areaCount;          // 160 (difference areas after them, four float4 each: rect, weight + background, solid part, heat + fill)
+    float  fadeAmount;         // 164 (0=build in full color, 1=matching areas faded)
+    float  showDesign;         // 168 (0=as is, 1=the design in place of the build)
+    float  groundLevel;        // 172 (brightness of the picture's own background, which becomes paper)
+    float4 buildFit;           // 176 (origin and size of the build in its half of side by side)
 };
 
 vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
@@ -51,26 +56,37 @@ vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
     return out;
 }
 
+// Every grey here has equal red, green and blue, so the surroundings never tint the picture.
+static inline float canvasGrey(uint isLightMode, uint backdropMode) {
+    if (backdropMode == 1) return 0.1333;
+    if (backdropMode == 2) return 1.0;
+    return isLightMode != 0 ? 1.0 : 0.1333;
+}
+
 static inline float3 studioCanvas(uint isLightMode) {
-    return isLightMode != 0 ? float3(0.910, 0.922, 0.941) : float3(0.067, 0.071, 0.078);
+    return float3(canvasGrey(isLightMode, 0));
 }
 
 static inline float3 studioChecker(float2 pixelCoord, uint isLightMode, float backingScale) {
     float cellPx = 8.0 * max(1.0, backingScale);
     int2 cell = int2(floor(pixelCoord / cellPx));
     bool even = ((cell.x + cell.y) & 1) == 0;
-    if (isLightMode != 0) {
-        return even ? float3(0.955, 0.958, 0.968) : float3(0.915, 0.920, 0.934);
-    }
-    return even ? float3(0.062, 0.066, 0.074) : float3(0.082, 0.087, 0.097);
+    if (isLightMode != 0) return float3(even ? 0.960 : 0.905);
+    return float3(even ? 0.150 : 0.205);
 }
 
 static inline float3 outerCanvasColor(float2 pixelCoord, uint isLightMode, uint backdropMode, float backingScale) {
-    if (backdropMode == 1) return float3(0.067, 0.071, 0.078);
-    if (backdropMode == 2) return float3(0.910, 0.922, 0.941);
     if (backdropMode == 3) return studioChecker(pixelCoord, isLightMode, backingScale);
-    // Auto: calm clean studio canvas outside image bounds (Figma/Photoshop standard — no noisy outer checkerboard).
-    return studioCanvas(isLightMode);
+    return float3(canvasGrey(isLightMode, backdropMode));
+}
+
+/// Distance in device pixels to a rounded rectangle given in content space. Negative inside.
+static inline float areaDistance(float2 contentUV, float4 rect, float2 imagePx, float radius) {
+    float2 halfSize = rect.zw * imagePx * 0.5;
+    float2 p = (contentUV - rect.xy) * imagePx - halfSize;
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    float2 q = abs(p) - halfSize + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
 static inline float4 sampleTexStraight(
@@ -149,20 +165,6 @@ static inline float cieDeltaE(float4 a, float4 b) {
     return sqrt(dot(d, d) + dAlpha * dAlpha);
 }
 
-static inline float3 heatmapRamp(float t) {
-    float c = clamp(t, 0.0, 1.0);
-    if (c < 0.35) {
-        float k = c / 0.35;
-        return float3(0.10 + 0.12 * k, 0.65 + 0.25 * k, 0.95 - 0.20 * k);
-    } else if (c < 0.70) {
-        float k = (c - 0.35) / 0.35;
-        return float3(0.22 + 0.76 * k, 0.90 - 0.15 * k, 0.75 - 0.65 * k);
-    } else {
-        float k = (c - 0.70) / 0.30;
-        return float3(0.98 + 0.02 * k, 0.75 - 0.60 * k, 0.10 + 0.12 * k);
-    }
-}
-
 static inline float3 compositeStraight(float4 fg, float3 bg) {
     return mix(bg, fg.rgb, clamp(fg.a, 0.0, 1.0));
 }
@@ -199,7 +201,7 @@ static inline float3 applyColorBlindness(float3 rgb, uint mode) {
 fragment float4 parityFragment(
     VertexOut in [[stage_in]],
     constant ParityUniforms &u [[buffer(0)]],
-    constant float4 *ignoreRects [[buffer(1)]],
+    constant float4 *areas [[buffer(1)]],
     texture2d<float> texA [[texture(0)]],
     texture2d<float> texB [[texture(1)]]
 ) {
@@ -218,33 +220,21 @@ fragment float4 parityFragment(
     float3 innerChecker = studioChecker(pixelCoord, u.isLightMode, pxScale);
 
     bool sideBySide = (u.mode == 3);
-    bool isRightHalf = sideBySide && (vpUV.x >= 0.5);
-    float2 localUV = sideBySide
-        ? float2(isRightHalf ? (vpUV.x - 0.5) * 2.0 : vpUV.x * 2.0, vpUV.y)
-        : vpUV;
+    bool stacked = sideBySide && (u.splitHorizontal != 0);
+    bool isRightHalf = sideBySide && ((stacked ? vpUV.y : vpUV.x) >= 0.5);
+    float2 localUV = vpUV;
+    if (stacked) { localUV.y = (vpUV.y - (isRightHalf ? 0.5 : 0.0)) * 2.0; }
+    else if (sideBySide) { localUV.x = (vpUV.x - (isRightHalf ? 0.5 : 0.0)) * 2.0; }
 
-    float2 contentUV = (localUV - u.fittedOrigin) / max(u.fittedSize, float2(1e-5));
+    float2 fitOrigin = isRightHalf ? u.buildFit.xy : u.fittedOrigin;
+    float2 fitSize = isRightHalf ? u.buildFit.zw : u.fittedSize;
+    float2 contentUV = (localUV - fitOrigin) / max(fitSize, float2(1e-5));
     bool insideImage = (contentUV.x >= 0.0 && contentUV.x <= 1.0 && contentUV.y >= 0.0 && contentUV.y <= 1.0);
 
-    float2 edgeDistPx = min(abs(localUV - u.fittedOrigin), abs(localUV - (u.fittedOrigin + u.fittedSize)))
-        * float2(sideBySide ? u.viewportSize.x * 0.5 : u.viewportSize.x, u.viewportSize.y);
-    bool onFrameBorder = insideImage && (edgeDistPx.x < 0.75 * pxScale || edgeDistPx.y < 0.75 * pxScale);
-
-    float3 sbsDivider = u.isLightMode != 0 ? float3(0.84, 0.86, 0.89) : float3(0.16, 0.17, 0.20);
+    float2 halfViewport = u.viewportSize * float2(sideBySide && !stacked ? 0.5 : 1.0, stacked ? 0.5 : 1.0);
+    float2 imagePx = fitSize * halfViewport;
 
     if (!insideImage) {
-        if (sideBySide && abs(vpUV.x - 0.5) * u.viewportSize.x < 0.5 * pxScale) {
-            return float4(sbsDivider, 1.0);
-        }
-        // Subtle guide extension for Split Curtain outside letterboxed screenshots
-        if (u.mode == 0 && u.flickerEnabled == 0) {
-            float axis = (u.splitHorizontal != 0) ? vpUV.y : vpUV.x;
-            float axisPx = (u.splitHorizontal != 0) ? u.viewportSize.y : u.viewportSize.x;
-            if (abs(axis - u.splitPosition) * axisPx < 0.5 * pxScale) {
-                float3 guide = u.isLightMode != 0 ? float3(0.09, 0.10, 0.12) : float3(0.96, 0.96, 0.97);
-                return float4(mix(outerBG, guide, 0.22), 1.0);
-            }
-        }
         return float4(outerBG, 1.0);
     }
 
@@ -275,11 +265,8 @@ fragment float4 parityFragment(
 
         finalRGB = (axis < u.splitPosition) ? rgbA : rgbB;
 
-        if (distPx < 0.75 * pxScale) {
-            finalRGB = u.isLightMode != 0 ? float3(0.09, 0.10, 0.12) : float3(0.96, 0.96, 0.97);
-        } else if (distPx < 1.75 * pxScale) {
-            float3 halo = u.isLightMode != 0 ? float3(1.0, 1.0, 1.0) : float3(0.0, 0.0, 0.0);
-            finalRGB = mix(finalRGB, halo, 0.38);
+        if (distPx < 0.5 * pxScale) {
+            finalRGB = u.isLightMode != 0 ? float3(0.141, 0.341, 0.773) : float3(0.561, 0.706, 1.0);
         }
     } else if (u.mode == 1) {
         if (u.hasTexA == 0 || u.hasTexB == 0) {
@@ -294,52 +281,86 @@ fragment float4 parityFragment(
         if (u.hasTexA == 0 || u.hasTexB == 0) {
             finalRGB = (u.hasTexA != 0) ? rgbA : rgbB;
         } else {
-            float luma = dot(rgbA, float3(0.299, 0.587, 0.114));
-            // Crisp legible underlay in BOTH Dark & Light Mode (never washes dark screenshots into muddy #ADADAD).
-            float3 dimmed = u.isLightMode != 0
-                ? float3(0.20 + luma * 0.62)
-                : float3(luma * 0.25, luma * 0.26, luma * 0.28);
+            // What matches dissolves: the picture's own background becomes the paper it lies on, and
+            // everything drawn on it stays as a pale trace, darker on white and lighter on dark.
+            float paper = canvasGrey(u.isLightMode, u.backdropMode);
+            float luma = dot(rgbB, float3(0.299, 0.587, 0.114));
+            float trace = 0.27 * abs(luma - u.groundLevel);
+            float3 heatColor = u.isLightMode != 0 ? float3(0.141, 0.341, 0.773) : float3(0.561, 0.706, 1.0);
+            float3 kept = rgbB;
 
-            bool hasSpatialOffset = (abs(u.buildOffsetNorm.x) > 1e-6 || abs(u.buildOffsetNorm.y) > 1e-6 || abs(u.buildScale - 1.0) > 1e-5);
-            bool inIgnoreMask = false;
-            uint maskCount = min(u.ignoreCount, 16u);
-            for (uint i = 0; i < maskCount; ++i) {
-                float4 r = ignoreRects[i];
-                if (contentUV.x >= r.x && contentUV.x <= (r.x + r.z) && contentUV.y >= r.y && contentUV.y <= (r.y + r.w)) {
-                    inIgnoreMask = true;
-                    break;
-                }
+            bool skipped = false;
+            uint skippedCount = min(u.ignoreCount, 16u);
+            for (uint i = 0; i < skippedCount; ++i) {
+                if (areaDistance(contentUV, areas[i], imagePx, 0.0) <= 0.0) { skipped = true; break; }
             }
 
-            if (inIgnoreMask || (hasSpatialOffset && !insideB)) {
-                finalRGB = dimmed;
-            } else {
-                float dE = cieDeltaE(colA, colB);
-                bool isDiff = (u.diffThreshold <= 0.0) ? (dE > 1e-4) : (dE >= u.diffThreshold);
-                if (!isDiff) {
-                    finalRGB = dimmed;
-                } else {
-                    float norm = clamp(((dE - u.diffThreshold) / 40.0) * u.diffAmplification, 0.0, 1.0);
-                    float3 heat = heatmapRamp(norm);
-                    float blend = clamp(0.68 + norm * 0.32, 0.0, 1.0);
-                    finalRGB = mix(dimmed, heat, blend);
+            // A difference area keeps the build's color as a whole, so that a moved button stays a
+            // button and does not become an outline. Hidden and ignored areas have a low weight.
+            float keep = 0.0;
+            bool inArea = false;
+            if (!skipped) {
+                uint areaCount = min(u.areaCount, 32u);
+                for (uint i = 0; i < areaCount; ++i) {
+                    float d = areaDistance(contentUV, areas[skippedCount + i * 4], imagePx, 7.0 * pxScale);
+                    if (d < 1.5 * pxScale) {
+                        inArea = true;
+                        float edge = 1.0 - smoothstep(-0.5 * pxScale, 1.5 * pxScale, d);
+                        float4 paint = areas[skippedCount + i * 4 + 1];
+                        float4 solid = areas[skippedCount + i * 4 + 2];
+                        float4 fill = areas[skippedCount + i * 4 + 3];
+                        bool isInside = solid.z > 0.0 && areaDistance(contentUV, solid, imagePx, 1e5) < -1.0 * pxScale;
+                        float own = 1.0;
+                        if (paint.y >= 0.0) {
+                            // The background around the element fades with everything else, so the area has
+                            // no visible box. Inside a filled shape every pixel is the element's own.
+                            // Words written for a light page cannot be read on dark paper, and the other way
+                            // round. They keep a small piece of their own page.
+                            bool needsPage = solid.z <= 0.0 && abs(dot(paint.yzw, float3(0.299, 0.587, 0.114)) - paper) > 0.5;
+                            bool isTinted = u.onionDifference != 0 && solid.z <= 0.0;
+                            if (!isInside && !needsPage && !isTinted) own = smoothstep(0.02, 0.10, distance(rgbB, paint.yzw));
+                        }
+                        // A large dark shape would become a grey slab on dark paper. Its own color is its ground.
+                        bool isOnSolid = solid.z > 0.0 && areaDistance(contentUV, solid, imagePx, 0.0) < 2.0 * pxScale;
+                        if (isOnSolid && fill.y >= 0.0 && paper < 0.5) {
+                            trace = min(trace, 0.27 * abs(luma - dot(fill.yzw, float3(0.299, 0.587, 0.114))) + 0.07);
+                        }
+                        if (u.onionDifference != 0) {
+                            // Heat map: one even color for the whole area, stronger the further apart both
+                            // are, and on it only the wording of the build.
+                            float3 ground = isInside && fill.y >= 0.0 ? fill.yzw : paint.yzw;
+                            float word = ground.x >= 0.0 ? smoothstep(0.08, 0.30, distance(rgbB, ground)) : 0.0;
+                            if (solid.z > 0.0 && !isInside) word = 0.0;
+                            kept = mix(mix(float3(paper), heatColor, fill.x), float3(paper > 0.5 && fill.x < 0.6 ? 0.067 : paper > 0.5 ? 1.0 : fill.x < 0.6 ? 0.953 : 0.067), word);
+                        }
+                        keep = max(keep, edge * paint.x * own);
+                    }
+                }
+                // Changed pixels that belong to no area still keep their color.
+                bool moved = any(abs(u.buildOffsetNorm) > 1e-6) || abs(u.buildScale - 1.0) > 1e-5;
+                if (!inArea && !(moved && !insideB)) {
+                    float dE = cieDeltaE(colA, colB);
+                    bool differs = (u.diffThreshold <= 0.0) ? (dE > 1e-4) : (dE >= u.diffThreshold);
+                    // Specks of the background itself are not worth a color.
+                    if (differs) {
+                        keep = smoothstep(0.02, 0.10, abs(luma - u.groundLevel));
+                        if (u.onionDifference != 0) kept = mix(float3(paper), heatColor, 0.35 + 0.65 * clamp(dE / 30.0, 0.0, 1.0));
+                    }
                 }
             }
+            float3 faded = float3(paper > 0.5 ? paper - trace : paper + trace);
+            finalRGB = mix(rgbB, mix(faded, kept, keep), clamp(u.fadeAmount, 0.0, 1.0));
         }
     } else if (u.mode == 3) {
         finalRGB = isRightHalf ? rgbB : rgbA;
-        if (abs(vpUV.x - 0.5) * u.viewportSize.x < 0.75 * pxScale) {
-            finalRGB = sbsDivider;
-        }
     }
 
-    if (u.colorBlindMode != 0 && u.mode != 2) {
+    if (!sideBySide && u.hasTexA != 0) {
+        finalRGB = mix(finalRGB, rgbA, clamp(u.showDesign, 0.0, 1.0));
+    }
+
+    if (u.colorBlindMode != 0) {
         finalRGB = applyColorBlindness(finalRGB, u.colorBlindMode);
-    }
-
-    if (onFrameBorder) {
-        float3 borderTint = u.isLightMode != 0 ? float3(0.0, 0.0, 0.0) : float3(1.0, 1.0, 1.0);
-        finalRGB = mix(finalRGB, borderTint, u.isLightMode != 0 ? 0.14 : 0.10);
     }
 
     return float4(finalRGB, 1.0);

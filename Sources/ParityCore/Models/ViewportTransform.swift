@@ -1,5 +1,22 @@
 import Foundation
 
+/// Room kept free around the fitted picture, as a part of the viewport on each side.
+public struct ViewportMargins: Equatable, Sendable {
+    public var left: Double
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+
+    public static let zero = ViewportMargins(left: 0, top: 0, right: 0, bottom: 0)
+
+    public init(left: Double, top: Double, right: Double, bottom: Double) {
+        self.left = finiteClamp(left, 0, 0.6)
+        self.top = finiteClamp(top, 0, 0.6)
+        self.right = finiteClamp(right, 0, 0.6)
+        self.bottom = finiteClamp(bottom, 0, 0.6)
+    }
+}
+
 /// Pure geometric transform between viewport space and normalized image space.
 /// Keeps Metal rendering, mouse hit-testing, 8x pixel loupe sampling, diff metrics,
 /// and annotation boxes mathematically identical at every zoom level.
@@ -19,6 +36,17 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
     /// Split curtain position in [0, 1] viewport UV.
     public var splitPosition: Double
     public var splitOrientation: SplitOrientation
+    /// Set by the window it is shown in. Not part of a saved comparison.
+    public var margins: ViewportMargins = .zero
+    /// Side by Side puts wide pictures above each other: the design in the upper half of the view.
+    /// Set by the window as well.
+    public var isStacked = false
+    /// Room between two pictures that lie above each other, as a part of the height of the view.
+    public var stackGap = 0.0
+
+    private enum CodingKeys: String, CodingKey {
+        case zoom, pan, buildOffsetPixels, buildScale, trimA, trimB, splitPosition, splitOrientation
+    }
 
     public static let identity = ViewportTransform()
 
@@ -97,15 +125,17 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
         )
 
         self.zoom = clampedZoom
-        let localAnchorX = sideBySide
-            ? (anchorViewportUV.x < 0.5 ? anchorViewportUV.x * 2.0 : (anchorViewportUV.x - 0.5) * 2.0)
-            : anchorViewportUV.x
-        let localAnchor = SIMD2<Double>(localAnchorX, anchorViewportUV.y)
+        let localAnchor = sideBySide ? inHalf(anchorViewportUV) : anchorViewportUV
 
-        let rectZeroPan = ViewportTransform(zoom: clampedZoom, pan: .zero).fittedImageRect(
+        var zeroPan = ViewportTransform(zoom: clampedZoom, pan: .zero)
+        zeroPan.margins = margins
+        zeroPan.isStacked = isStacked
+        zeroPan.stackGap = stackGap
+        let rectZeroPan = zeroPan.fittedImageRect(
             viewportSize: viewportSize,
             imageAspect: imageAspect,
-            sideBySide: sideBySide
+            sideBySide: sideBySide,
+            half: sideBySide ? half(at: anchorViewportUV) : nil
         )
         let targetOriginX = localAnchor.x - imageUVBefore.x * rectZeroPan.width
         let targetOriginY = localAnchor.y - imageUVBefore.y * rectZeroPan.height
@@ -123,32 +153,63 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
     public func fittedImageRect(
         viewportSize: SIMD2<Double>,
         imageAspect: Double,
-        sideBySide: Bool = false
+        sideBySide: Bool = false,
+        half: Int? = nil
     ) -> NormalizedRect {
         guard viewportSize.x > 0, viewportSize.y > 0, imageAspect > 0, imageAspect.isFinite else {
             return NormalizedRect(x: 0, y: 0, width: 1, height: 1)
         }
 
-        let effectiveViewportWidth = sideBySide ? (viewportSize.x * 0.5) : viewportSize.x
-        let viewportAspect = effectiveViewportWidth / viewportSize.y
+        // Side by side shows the same rectangle in both halves, so both keep the larger margin.
+        let isBeside = sideBySide && !isStacked, isAbove = sideBySide && isStacked
+        let side = Swift.max(margins.left, margins.right)
+        let left = isBeside ? side : margins.left
+        let right = isBeside ? side : margins.right
+        // Above each other, both share the height that margins and the gap leave. All of it is counted in
+        // halves of the view, so parts of the whole height take twice as much.
+        let top = margins.top * (isAbove ? 2 : 1), bottom = margins.bottom * (isAbove ? 2 : 1)
+        let freeW = Swift.max(0.15, 1.0 - left - right)
+        let freeH = Swift.max(0.1, isAbove ? (2.0 - top - bottom - stackGap * 2) / 2 : 1.0 - top - bottom)
+        let effectiveViewportWidth = (isBeside ? (viewportSize.x * 0.5) : viewportSize.x) * freeW
+        let viewportAspect = effectiveViewportWidth / ((isAbove ? viewportSize.y * 0.5 : viewportSize.y) * freeH)
 
         let baseW: Double
         let baseH: Double
         if imageAspect > viewportAspect {
-            baseW = 1.0
-            baseH = viewportAspect / imageAspect
+            baseW = freeW
+            baseH = freeH * viewportAspect / imageAspect
         } else {
-            baseH = 1.0
-            baseW = imageAspect / viewportAspect
+            baseH = freeH
+            baseW = freeW * imageAspect / viewportAspect
         }
 
         let safeZoom = finiteClamp(zoom, 0.25, 16.0)
         let scaledW = baseW * safeZoom
         let scaledH = baseH * safeZoom
-        let x = (1.0 - scaledW) * 0.5 + (pan.x.isFinite ? pan.x : 0)
-        let y = (1.0 - scaledH) * 0.5 + (pan.y.isFinite ? pan.y : 0)
+        // Two pictures begin at one height, and narrow ones lean towards the middle, or the eye has far to
+        // go. The more they are zoomed the less, so that both show the same place.
+        let rest = finiteClamp(2 - safeZoom, 0, 1)
+        var middleX = left + freeW * 0.5, middleY = top + freeH * 0.5
+        if isBeside {
+            middleX += (half.map { $0 == 0 ? 1.0 : -1.0 } ?? 0) * rest * (freeW - baseW) * 0.5
+            middleY += rest * (baseH - freeH) * 0.5
+        } else if isAbove {
+            let start = half == 1 ? top + freeH + stackGap * 2 - 1 : top
+            middleY = 0.5 + (start + baseH * 0.5 - 0.5) * rest
+        }
+        let x = middleX - scaledW * 0.5 + (pan.x.isFinite ? pan.x : 0)
+        let y = middleY - scaledH * 0.5 + (pan.y.isFinite ? pan.y : 0)
 
         return NormalizedRect(x: x, y: y, width: scaledW, height: scaledH)
+    }
+
+    /// Which picture of Side by Side a place in the view belongs to: 0 for the design, 1 for the build.
+    public func half(at viewportUV: SIMD2<Double>) -> Int { (isStacked ? viewportUV.y : viewportUV.x) < 0.5 ? 0 : 1 }
+
+    /// A place in the view as a place in its own half.
+    private func inHalf(_ uv: SIMD2<Double>) -> SIMD2<Double> {
+        let start = half(at: uv) == 0 ? 0.0 : 0.5
+        return isStacked ? SIMD2(uv.x, (uv.y - start) * 2) : SIMD2((uv.x - start) * 2, uv.y)
     }
 
     /// Maps a viewport normalized point (top-left origin, [0, 1]) to content image UV [0, 1].
@@ -158,18 +219,13 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
         imageAspect: Double,
         sideBySide: Bool = false
     ) -> SIMD2<Double> {
-        let localUV: SIMD2<Double>
-        if sideBySide {
-            let halfX = viewportUV.x < 0.5 ? (viewportUV.x * 2.0) : ((viewportUV.x - 0.5) * 2.0)
-            localUV = SIMD2<Double>(halfX, viewportUV.y)
-        } else {
-            localUV = viewportUV
-        }
+        let localUV = sideBySide ? inHalf(viewportUV) : viewportUV
 
         let rect = fittedImageRect(
             viewportSize: viewportSize,
             imageAspect: imageAspect,
-            sideBySide: sideBySide
+            sideBySide: sideBySide,
+            half: sideBySide ? half(at: viewportUV) : nil
         )
         let u = (localUV.x - rect.x) / max(rect.width, 1e-6)
         let v = (localUV.y - rect.y) / max(rect.height, 1e-6)
@@ -187,14 +243,15 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
         let rect = fittedImageRect(
             viewportSize: viewportSize,
             imageAspect: imageAspect,
-            sideBySide: isSideBySide
+            sideBySide: isSideBySide,
+            half: sideBySideHalf
         )
         let localX = rect.x + imageUV.x * rect.width
         let localY = rect.y + imageUV.y * rect.height
 
         if let half = sideBySideHalf {
-            let x = (half == 0) ? (localX * 0.5) : (0.5 + localX * 0.5)
-            return SIMD2<Double>(x, localY)
+            let start = half == 0 ? 0.0 : 0.5
+            return isStacked ? SIMD2<Double>(localX, start + localY * 0.5) : SIMD2<Double>(start + localX * 0.5, localY)
         }
         return SIMD2<Double>(localX, localY)
     }
@@ -227,6 +284,20 @@ public struct ViewportTransform: Equatable, Codable, Sendable {
             return SIMD2<Double>(-1, -1)
         }
         return trimB.isZero ? uv : trimB.mapUV(uv)
+    }
+
+    /// The other way round: where an area of a whole picture lies in what is compared.
+    public func contentRect(ofRaw rect: NormalizedRect, slot: SourceSlot, referenceSize: PixelSize) -> NormalizedRect {
+        let trim = slot == .reference ? trimA : trimB
+        var origin = SIMD2((rect.x - trim.left) / trim.activeWidth, (rect.y - trim.top) / trim.activeHeight)
+        var size = SIMD2(rect.width / trim.activeWidth, rect.height / trim.activeHeight)
+        if slot == .build {
+            let content = contentPixelSize(referenceSize: referenceSize)
+            origin = (origin - 0.5) * buildScale + 0.5
+            origin += SIMD2(buildOffsetPixels.x / Double(max(1, content.width)), buildOffsetPixels.y / Double(max(1, content.height)))
+            size *= buildScale
+        }
+        return NormalizedRect(x: origin.x, y: origin.y, width: size.x, height: size.y)
     }
 
     /// Fast inner-loop variant using precomputed `invContentW` / `invContentH`.

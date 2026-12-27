@@ -8,6 +8,8 @@ public enum DefectDetector {
         public var thresholdDeltaE: Double
         public var maxClusters: Int
         public var mergeGapNormalized: Double
+        /// Smaller than the sideways gap when set: words belong together, stacked controls do not.
+        public var verticalMergeGapNormalized: Double?
         public var paddingNormalized: Double
         public var minChangedRatio: Double
         public var ignoreRegions: [IgnoreRegion]
@@ -19,6 +21,7 @@ public enum DefectDetector {
             thresholdDeltaE: Double = 2.5,
             maxClusters: Int = 8,
             mergeGapNormalized: Double = 0.025,
+            verticalMergeGapNormalized: Double? = nil,
             paddingNormalized: Double = 0.012,
             minChangedRatio: Double = 0.00038,
             ignoreRegions: [IgnoreRegion] = [],
@@ -29,6 +32,7 @@ public enum DefectDetector {
             self.thresholdDeltaE = thresholdDeltaE.isFinite ? max(0.0, thresholdDeltaE) : 2.5
             self.maxClusters = max(1, maxClusters)
             self.mergeGapNormalized = mergeGapNormalized
+            self.verticalMergeGapNormalized = verticalMergeGapNormalized
             self.paddingNormalized = paddingNormalized
             self.minChangedRatio = minChangedRatio
             self.ignoreRegions = ignoreRegions
@@ -256,7 +260,7 @@ public enum DefectDetector {
                     for bIdx in (aIdx + 1)..<roots.count {
                         let rb = roots[bIdx]
                         guard let rectB = groupRect[rb] else { continue }
-                        if rectsNearOrOverlapping(rectA, rectB, gap: options.mergeGapNormalized) {
+                        if rectsNearOrOverlapping(rectA, rectB, gap: options.mergeGapNormalized, verticalGap: options.verticalMergeGapNormalized ?? options.mergeGapNormalized) {
                             let fa = find(ra)
                             let fb = find(rb)
                             if fa != fb {
@@ -350,9 +354,9 @@ public enum DefectDetector {
         return results
     }
 
-    private static func rectsNearOrOverlapping(_ a: NormalizedRect, _ b: NormalizedRect, gap: Double) -> Bool {
+    private static func rectsNearOrOverlapping(_ a: NormalizedRect, _ b: NormalizedRect, gap: Double, verticalGap: Double) -> Bool {
         let sepX = (a.maxX + gap < b.minX) || (b.maxX + gap < a.minX)
-        let sepY = (a.maxY + gap < b.minY) || (b.maxY + gap < a.minY)
+        let sepY = (a.maxY + verticalGap < b.minY) || (b.maxY + verticalGap < a.minY)
         return !sepX && !sepY
     }
 

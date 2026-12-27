@@ -5,6 +5,15 @@ import MetalKit
 import ParityCore
 import QuartzCore
 
+/// A difference area on the canvas, with how much of the build's color it keeps.
+struct FadeArea {
+    var rect: NormalizedRect
+    var weight: Double
+    var surroundings: AreaSurroundings?
+    /// How strong it is on the heat map, 0 to 1.
+    var heat = 1.0
+}
+
 struct ParityGPUUniforms {
     var viewportSize: SIMD2<Float>
     var texASize: SIMD2<Float>
@@ -34,6 +43,12 @@ struct ParityGPUUniforms {
     var colorBlindMode: UInt32
     var backingScale: Float
     var ignoreCount: UInt32 = 0
+    var areaCount: UInt32 = 0
+    var fadeAmount: Float = 0
+    var showDesign: Float = 0
+    var groundLevel: Float = 1
+    /// Where the build lies in its half of Side by Side: origin and size.
+    var buildFit: SIMD4<Float> = .zero
 }
 
 /// 120Hz Apple Silicon Metal renderer for all Parity comparison modes.
@@ -70,6 +85,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
     var transform: ViewportTransform = .identity
     var onionOpacity: Double = 0.5
     var onionStyle: OnionBlendStyle = .normal
+    var showsHeatMap = false
     var diffThreshold: Double = 2.5
     var diffAmplification: Double = 3.0
     var flickerEnabled: Bool = false
@@ -78,6 +94,12 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
     var backdropMode: CanvasBackdrop = .auto
     var colorBlindMode: ColorBlindnessMode = .none
     var ignoreRegions: [IgnoreRegion] = []
+    /// Difference areas with how much of the build's color each keeps, 0 to 1.
+    var areas: [FadeArea] = []
+    var fadeAmount: Double = 0
+    var showDesign: Double = 0
+    /// Brightness of the build's own background. It becomes the paper when matching areas fade.
+    private(set) var groundLevel: Float = 1
 
     private var startTime: CFTimeInterval = CACurrentMediaTime()
 
@@ -140,23 +162,21 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         super.init()
     }
 
+    private var isContinuous = false
+    private var framesLeft = 0
+
     func setContinuousRendering(_ continuous: Bool) {
-        guard let view = attachedView else { return }
-        if continuous {
-            view.enableSetNeedsDisplay = false
-            view.isPaused = false
-        } else {
-            view.isPaused = true
-            view.enableSetNeedsDisplay = true
-            view.setNeedsDisplay(view.bounds)
-        }
+        isContinuous = continuous
+        requestRedraw()
     }
 
     func requestRedraw() {
-        guard let view = attachedView else { return }
-        if view.isPaused {
-            view.setNeedsDisplay(view.bounds)
-        }
+        // A few frames from the display's own clock. Marking the view as needing display is lost when
+        // it happens during layout, and then the picture stays stretched or in the old appearance.
+        framesLeft = 3
+        guard let view = attachedView, view.isPaused else { return }
+        view.enableSetNeedsDisplay = false
+        view.isPaused = false
     }
 
     func upload(pixelBuffer: PixelBuffer, to slot: SourceSlot) {
@@ -223,8 +243,27 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             ringB[nextIdx] = texture
             cvTextureRefB = nil
             textureB = texture
+            groundLevel = Self.groundLevel(of: safeBuf)
         }
         requestRedraw()
+    }
+
+    /// For a live window, whose frames go straight to the graphics card.
+    func measureGround(of buffer: PixelBuffer) { groundLevel = Self.groundLevel(of: buffer) }
+
+    /// The brightness that covers most of the picture.
+    private static func groundLevel(of buffer: PixelBuffer) -> Float {
+        var counts = [Int](repeating: 0, count: 17), sums = [Double](repeating: 0, count: 17)
+        for y in 0..<32 {
+            for x in 0..<32 {
+                let c = buffer.sampleNormalized(u: (Double(x) + 0.5) / 32, v: (Double(y) + 0.5) / 32)
+                let level = (0.299 * Double(c.r) + 0.587 * Double(c.g) + 0.114 * Double(c.b)) / 255
+                counts[Int(level * 16)] += 1
+                sums[Int(level * 16)] += level
+            }
+        }
+        guard let most = counts.indices.max(by: { counts[$0] < counts[$1] }), counts[most] > 0 else { return 1 }
+        return Float(sums[most] / Double(counts[most]))
     }
 
     /// Zero-copy live frame upload from ScreenCaptureKit BGRA CVPixelBuffer.
@@ -300,6 +339,12 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         return 16.0 / 10.0
     }
 
+    /// The build's own shape. Side by Side shows it as it is, never pressed into the design's shape.
+    var buildAspectRatio: Double {
+        guard let b = textureB, b.height > 0 else { return referenceAspectRatio }
+        return Double(b.width) * transform.trimB.activeWidth / max(1, Double(b.height) * transform.trimB.activeHeight)
+    }
+
     private func currentFlickerShowB() -> Float {
         let elapsed = max(0, CACurrentMediaTime() - startTime)
         let phase = Int(floor(elapsed * max(0.5, flickerHz) * 2.0))
@@ -310,7 +355,12 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         let fitted = transform.fittedImageRect(
             viewportSize: SIMD2<Double>(drawableW, drawableH),
             imageAspect: referenceAspectRatio,
-            sideBySide: mode == .sideBySide
+            sideBySide: mode == .sideBySide,
+            half: mode == .sideBySide ? 0 : nil
+        )
+
+        let buildFit = mode != .sideBySide ? fitted : transform.fittedImageRect(
+            viewportSize: SIMD2<Double>(drawableW, drawableH), imageAspect: buildAspectRatio, sideBySide: true, half: 1
         )
 
         // When only Build B is loaded, use Build B dimensions as reference base so 1px nudges don't explode offscreen.
@@ -353,8 +403,8 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             buildScale: Float(transform.buildScale),
             flickerShowB: flickerShowB,
             mode: mode.shaderModeIndex,
-            splitHorizontal: transform.splitOrientation == .horizontal ? 1 : 0,
-            onionDifference: onionStyle == .difference ? 1 : 0,
+            splitHorizontal: (mode == .sideBySide ? transform.isStacked : transform.splitOrientation == .horizontal) ? 1 : 0,
+            onionDifference: (mode == .diffHeatmap ? showsHeatMap : onionStyle == .difference) ? 1 : 0,
             flickerEnabled: flickerEnabled ? 1 : 0,
             hasTexA: textureA != nil ? 1 : 0,
             hasTexB: textureB != nil ? 1 : 0,
@@ -365,13 +415,27 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             backdropMode: backdropMode.shaderIndex,
             colorBlindMode: colorBlindMode.shaderIndex,
             backingScale: max(1.0, backingScale),
-            ignoreCount: UInt32(min(ignoreRegions.count, 16))
+            ignoreCount: UInt32(min(ignoreRegions.count, 16)),
+            areaCount: UInt32(min(areas.count, 32)),
+            fadeAmount: Float(fadeAmount),
+            showDesign: Float(showDesign),
+            groundLevel: groundLevel,
+            buildFit: SIMD4<Float>(Float(buildFit.x), Float(buildFit.y), Float(buildFit.width), Float(buildFit.height))
         )
     }
 
-    private func packedIgnoreRects() -> [SIMD4<Float>] {
+    private func packedAreas() -> [SIMD4<Float>] {
         var rects: [SIMD4<Float>] = ignoreRegions.prefix(16).map { r in
             SIMD4<Float>(Float(r.rect.x), Float(r.rect.y), Float(r.rect.width), Float(r.rect.height))
+        }
+        for area in areas.prefix(32) {
+            rects.append(SIMD4<Float>(Float(area.rect.x), Float(area.rect.y), Float(area.rect.width), Float(area.rect.height)))
+            let bg = area.surroundings?.background
+            rects.append(SIMD4<Float>(Float(area.weight), bg.map { Float($0.r) / 255 } ?? -1, bg.map { Float($0.g) / 255 } ?? -1, bg.map { Float($0.b) / 255 } ?? -1))
+            let solid = area.surroundings?.solid
+            rects.append(SIMD4<Float>(Float(solid?.x ?? 0), Float(solid?.y ?? 0), Float(solid?.width ?? 0), Float(solid?.height ?? 0)))
+            let fill = area.surroundings?.fill
+            rects.append(SIMD4<Float>(Float(area.heat), fill.map { Float($0.r) / 255 } ?? -1, fill.map { Float($0.g) / 255 } ?? -1, fill.map { Float($0.b) / 255 } ?? -1))
         }
         if rects.isEmpty {
             rects.append(SIMD4<Float>(0, 0, 0, 0))
@@ -390,6 +454,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
               let passDesc = view.currentRenderPassDescriptor,
               let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDesc) else {
+            rest(view)
             return
         }
 
@@ -404,10 +469,10 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             flickerShowB: currentFlickerShowB()
         )
 
-        var ignoreRects = packedIgnoreRects()
+        var packed = packedAreas()
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
-        encoder.setFragmentBytes(&ignoreRects, length: MemoryLayout<SIMD4<Float>>.stride * ignoreRects.count, index: 1)
+        encoder.setFragmentBytes(&packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 1)
         encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
         encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -415,6 +480,15 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
         commandBuffer.commit()
+        rest(view)
+    }
+
+    /// Stops the clock when nothing moves any more.
+    private func rest(_ view: MTKView) {
+        framesLeft -= 1
+        guard !isContinuous, framesLeft <= 0 else { return }
+        view.isPaused = true
+        view.enableSetNeedsDisplay = true
     }
 
     /// Renders the exact current Metal comparison shader offscreen into a CGImage
@@ -438,8 +512,8 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         let passDesc = MTLRenderPassDescriptor()
         passDesc.colorAttachments[0].texture = target
         passDesc.colorAttachments[0].loadAction = .clear
-        let bg: (Double, Double, Double) = isLightMode ? (0.910, 0.922, 0.941) : (0.067, 0.071, 0.078)
-        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: bg.0, green: bg.1, blue: bg.2, alpha: 1.0)
+        let bg = isLightMode ? 1 : 0.1333
+        passDesc.colorAttachments[0].clearColor = MTLClearColor(red: bg, green: bg, blue: bg, alpha: 1.0)
         passDesc.colorAttachments[0].storeAction = .store
 
         let offscreenPipeline: MTLRenderPipelineState
@@ -467,10 +541,10 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
             flickerShowB: currentFlickerShowB()
         )
 
-        var ignoreRects = packedIgnoreRects()
+        var packed = packedAreas()
         encoder.setRenderPipelineState(offscreenPipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ParityGPUUniforms>.stride, index: 0)
-        encoder.setFragmentBytes(&ignoreRects, length: MemoryLayout<SIMD4<Float>>.stride * ignoreRects.count, index: 1)
+        encoder.setFragmentBytes(&packed, length: MemoryLayout<SIMD4<Float>>.stride * packed.count, index: 1)
         encoder.setFragmentTexture(textureA ?? fallbackTexture, index: 0)
         encoder.setFragmentTexture(textureB ?? fallbackTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -518,6 +592,8 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         uint hasTexA; uint hasTexB; float zoom;
         uint isPremultipliedA; uint isPremultipliedB; uint isLightMode;
         uint backdropMode; uint colorBlindMode; float backingScale; uint ignoreCount;
+        uint areaCount; float fadeAmount; float showDesign; float groundLevel;
+        float4 buildFit;
     };
     vertex VertexOut parityVertex(uint vid [[vertex_id]]) {
         float2 p[3] = { float2(-1,-1), float2(3,-1), float2(-1,3) };
@@ -526,7 +602,7 @@ final class MetalComparisonRenderer: NSObject, MTKViewDelegate {
         return o;
     }
     fragment float4 parityFragment(VertexOut in [[stage_in]], constant ParityUniforms &u [[buffer(0)]],
-                                   constant float4 *ignoreRects [[buffer(1)]],
+                                   constant float4 *packed [[buffer(1)]],
                                    texture2d<float> texA [[texture(0)]], texture2d<float> texB [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 c = (in.uv - u.fittedOrigin) / max(u.fittedSize, float2(1e-5));

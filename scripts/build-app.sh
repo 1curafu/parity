@@ -4,6 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="Debug"
 MAKE_DMG=false
+# Signing. Without an identity the app is signed for this Mac only ("ad hoc").
+#   SIGN_IDENTITY   "Developer ID Application: Name (TEAMID)", for everyone else's Mac
+#   NOTARY_PROFILE  name of a profile saved with `xcrun notarytool store-credentials`
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  SIGN_FLAGS=(--force --sign - --timestamp=none)
+else
+  SIGN_FLAGS=(--force --sign "$SIGN_IDENTITY" --options runtime --timestamp)
+fi
 
 for arg in "$@"; do
   case "$arg" in
@@ -71,13 +81,24 @@ fi
 # Strip Finder/iCloud extended attributes in a local non-FileProvider stage before codesigning.
 xattr -cr "$STAGED_APP" 2>/dev/null || true
 if [ -x "$STAGED_APP/Contents/Resources/parity" ]; then
-  codesign --force --sign - --timestamp=none "$STAGED_APP/Contents/Resources/parity"
+  codesign "${SIGN_FLAGS[@]}" --identifier app.parity.cli "$STAGED_APP/Contents/Resources/parity"
 fi
 if [ -d "$STAGED_APP/Contents/Frameworks/ParityCore.framework" ]; then
-  codesign --force --sign - --timestamp=none "$STAGED_APP/Contents/Frameworks/ParityCore.framework"
+  codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Frameworks/ParityCore.framework"
 fi
-codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$STAGED_APP"
+codesign "${SIGN_FLAGS[@]}" --entitlements "$ENTITLEMENTS" "$STAGED_APP"
 codesign --verify --deep --strict "$STAGED_APP"
+
+# Apple checks the app, and the ticket is attached so that it also opens without a network.
+notarize() {
+  xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+}
+if [ "$SIGN_IDENTITY" != "-" ] && [ -n "$NOTARY_PROFILE" ]; then
+  echo "→ Notarizing Parity.app..."
+  ditto -c -k --keepParent "$STAGED_APP" "$SIGN_STAGE/Parity.zip"
+  notarize "$SIGN_STAGE/Parity.zip"
+  xcrun stapler staple "$STAGED_APP"
+fi
 
 rm -rf "$OUT_APP"
 ditto --norsrc "$STAGED_APP" "$OUT_APP"
@@ -92,5 +113,13 @@ if [ "$MAKE_DMG" = true ]; then
   ditto --norsrc "$STAGED_APP" "$DMG_STAGE/Parity.app"
   ln -s /Applications "$DMG_STAGE/Applications"
   hdiutil create -volname "Parity" -srcfolder "$DMG_STAGE" -ov -format UDZO "$OUT_DMG" >/dev/null
+  if [ "$SIGN_IDENTITY" != "-" ]; then
+    codesign --force --sign "$SIGN_IDENTITY" --timestamp "$OUT_DMG"
+    if [ -n "$NOTARY_PROFILE" ]; then
+      notarize "$OUT_DMG"
+      xcrun stapler staple "$OUT_DMG"
+      spctl --assess --type open --context context:primary-signature --verbose "$OUT_DMG"
+    fi
+  fi
   echo "✓ Packaged DMG: $OUT_DMG"
 fi

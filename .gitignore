@@ -13,7 +13,27 @@ dist/
 *.zip
 .env
 .env.*
-.impeccable/mocks/
-.impeccable/questions/
-.impeccable/review/
-.impeccable/build/
+
+# Internal design and planning notes (kept on disk, never published)
+.impeccable/
+PRODUCT.md
+DESIGN.md
+STATUS_AND_NOTES.md
+docs/superpowers/
+
+# Local AI tool state
+.claude/
+.cursor/
+.codex/
+.gemini/
+.agents/
+CLAUDE.local.md
+
+# Credentials and local comparisons
+*.pem
+*.p12
+*.p8
+*.key
+*.mobileprovision
+*.provisionprofile
+*.parity

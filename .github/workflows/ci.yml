@@ -205,8 +205,8 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/parity-app-qa
           .build/Parity.app/Contents/MacOS/Parity -ApplePersistenceIgnoreState YES --qa-verify /tmp/parity-app-qa
-          test -f /tmp/parity-app-qa/08-autoscan-dark.png
-          test -f /tmp/parity-app-qa/06-demo-heatmap-light.png
+          test -f /tmp/parity-app-qa/09-differences-dark.png
+          test -f /tmp/parity-app-qa/03-differences-light.png
           test -f /tmp/parity-app-qa/exported-bundle/report.html
           echo "✓ Live Parity.app E2E QA suite passed (all Retina renders, WKWebView & MP4 verified)"
 

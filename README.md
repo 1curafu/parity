@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/parity-icon.png" width="96" height="96" alt="Parity App Icon" />
   <h1>Parity</h1>
-  <p><strong>120Hz Visual &amp; Motion Diff Studio for macOS + Headless CI CLI</strong></p>
+  <p><strong>See what changed between the design and the build. A native Mac app and a command line tool.</strong></p>
 
   <p>
     <a href="https://github.com/1curafu/parity/actions/workflows/ci.yml"><img src="https://github.com/1curafu/parity/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -12,85 +12,78 @@
   </p>
 
   <p>
-    Compare any Figma frame, prototype, HTML page, or 3D render against a live app window (<code>iOS Simulator</code>, <code>Android Emulator</code>, <code>localhost</code>, or any macOS app) at native ProMotion speed — then automatically detect defect clusters, map design tokens, catch WCAG contrast &amp; corner-radius drift, and export structured AI fix prompts or CI reports.
+    Put a design next to the finished screen. What matches fades away, what differs stays, and every difference is explained in plain words or in exact values.
   </p>
 </div>
 
 <p align="center">
-  <img src="docs/assets/parity-demo.gif" alt="Parity 120Hz Split Curtain & CIE Lab Diff Heatmap Live Demo" width="100%" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/parity-autoscan-dark.png" alt="Parity Dark Studio — Auto-Scan Defects, Design Tokens, Corner Radius & WCAG/APCA Contrast" width="100%" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/parity-heatmap-light.png" alt="Parity Light Mode — Calibrated CIE Lab Diff Heatmap & Contextual HUD" width="49%" />
-  <img src="docs/assets/parity-playbook-dark.png" alt="Parity Playbook — Interactive In-App Studio Guide" width="49%" />
+  <a href="docs/assets/parity-film.mp4"><img src="docs/assets/parity-film.gif" alt="A design and its build put themselves together, what matches fades and what differs stays" width="100%" /></a>
 </p>
 
 ---
 
-## Why Parity?
+## What it does
 
-Most visual diff tools either run in a slow browser tab, flood CI with subpixel font noise, or dump a red PNG that still forces you to manually describe every spacing, color, and animation regression to your coding agent.
+- **Finds every difference by itself.** Something moved, another color, another text, sharper corners, weaker contrast. Areas are named by the words in them, so the list says "Show ticket", not "Region 3".
+- **Tells a move from a change.** A button that sits 6 points too far right is reported as moved, not as a different color.
+- **Two ways to read it.** *Visual* writes sentences: "Moved 6 pt right and 4 pt down. Darker, with sharper corners." *Engineer* adds positions, hex values, design token names, ΔE76 and ΔE2000, WCAG and APCA contrast, SSIM and PSNR.
+- **Sees movement too.** Compare two videos or recorded windows and learn that the build starts 50 ms late.
+- **Keeps what you say.** Notes, ignored differences and a checklist stay with their place, also after a reload.
+- **Passes it on.** A report as one HTML file, or the fixes as text for a coding agent.
+- **Stays on your Mac.** No account, no upload, no telemetry.
 
-**Parity is a native Swift 6 + Metal studio built for engineers and designers:**
-- **Zero-lag 120Hz Metal GPU viewport** with Split Curtain, Onion-Skin, Light/Dark-calibrated CIE Lab Diff Heatmap, Side-by-Side sync, and Flicker A↔B.
-- **Post-warp shift &amp; color disentanglement** — pure layout offsets (`+6, +4px`) never hallucinate fake color drift.
-- **Design-system &amp; accessibility intelligence** — ships the full **244-color Tailwind palette** plus **W3C DTCG JSON &amp; CSS custom property (`globals.css` / `oklch()` / `hsl()`)** token parsing, measures both **WCAG 2.1** and polarity-aware **APCA W3 (`Lc`)** contrast regressions, estimates corner-radius changes (`~14px → ~10px`), and runs offline multi-language Apple Vision OCR text diffing.
-- **Native MCP server, Figma import &amp; standalone HTML** — wire `parity mcp` directly into **Claude Code / Cursor** for closed-loop visual fixing, import frames straight from **Figma URLs** or bezel-free **iOS Simulator (`xcrun simctl`)**, export single-file base64 **`report.html`** (with Zoom/Pan &amp; Side-by-Side), or drop `uses: 1curafu/parity@v1` into GitHub Actions.
-- **100% local on Apple Silicon** — zero cloud uploads, zero accounts, zero telemetry.
+<p align="center">
+  <img src="docs/assets/parity-visual.png" alt="Visual mode: five differences in plain words, a line leads from the chosen one to its place in the build" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/assets/parity-engineer.png" alt="Engineer mode in the dark: position, color, corner radius and contrast of design and build in a table" width="49%" />
+  <img src="docs/assets/parity-motion.png" alt="Motion: the build at one moment, and a blue outline where the design is" width="49%" />
+</p>
 
 ---
 
-## Building from Source
+## Install
 
-> Pre-built `.dmg` releases are not published yet — building `Parity.app` and the `parity` CLI locally takes ~15 seconds.
+Download the `.dmg` from the [latest release](https://github.com/1curafu/parity/releases/latest), open it and drag Parity to Applications. It needs macOS 15 or later on Apple Silicon.
 
-### Prerequisites
-- **macOS 15.0 (Sequoia)** or later on Apple Silicon (Metal GPU)
-- **Xcode 16.0+** (Swift 6 toolchain)
-- **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
+**First steps:** open the example (`⇧⌘D`) and follow the short guide. Then drop a design on the left sheet and a finished screen on the right one. A picture, a video, a web page, a Figma link, the iOS Simulator or any open window will do.
 
-### Quick Start
+For the command line tool open **Settings → Engineer** in the app and press **Install** beside *Command line tool*.
+
+### Build it yourself
+
+You need Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 git clone https://github.com/1curafu/parity.git
 cd parity
-
-# 1. Run all 53 unit, APCA, EXIF, hardening & live Metal GPU tests (94.7% ParityCore coverage)
 swift test
-
-# 2. Build Parity.app (bundles the release 'parity' CLI inside the app)
 ./scripts/build-app.sh Debug
 open .build/Parity.app
 ```
 
-Inside `Parity.app`, choose **File → Install 'parity' Command Line Tool…** (or click **Install CLI** in the in-app Playbook `⌘/`) to link `parity` into your `PATH`.
+`./scripts/build-app.sh Release --dmg` makes an installer. Set `SIGN_IDENTITY` and `NOTARY_PROFILE` to sign and notarize it.
 
-You can also open [Parity.xcodeproj](Parity.xcodeproj) directly in Xcode, or run the headless CLI straight via SwiftPM:
+---
+
+## The command line tool
 
 ```bash
-# Built-in Retina UI demo with Tailwind token mapping + interactive report.html
-swift run parity demo --tokens tailwind --out /tmp/parity-demo
+# The built-in demo with an interactive report.html
+parity demo --tokens tailwind --out /tmp/parity-demo
 
-# Single image pair with CIEDE2000, AA filtering, auto-align & SARIF output
-swift run parity diff reference.png build.png \
-  --auto-align --auto-detect --tokens tailwind --ciede2000 --ignore-aa \
-  --fail-under 98.5 --format sarif --out ./qa-report
+# One pair of pictures
+parity diff design.png build.png --auto-align --auto-detect --tokens tailwind --fail-under 98.5 --format sarif --out ./qa-report
 
-# Recursive screenshot directory batch runner with JUnit XML & baseline updates
-swift run parity batch ./baselines ./current \
-  --auto-align --tokens ./tokens.json --fail-under 99.0 \
-  --format junit --out ./qa-batch
+# Whole folders, with JUnit XML
+parity batch ./baselines ./current --auto-align --fail-under 99.0 --format junit --out ./qa-batch
 
-# Compare a Figma PNG directly against localhost or a booted iOS Simulator (bezel-free!)
-parity diff ./figma-card.png http://localhost:3000 --viewport 1440x900 --tokens ./globals.css --auto-align --auto-detect
-parity diff ./figma-mobile.png simulator://booted --tokens tailwind --auto-detect --out ./sim-qa
+# A design against a web page or the booted iOS Simulator
+parity diff ./card.png http://localhost:3000 --viewport 1440x900 --tokens ./globals.css --auto-align --auto-detect
+parity diff ./mobile.png simulator://booted --auto-detect --out ./sim-qa
 
-# Open a local screenshot vs live localhost directly in Parity.app
-parity open ./figma-card.png http://localhost:3000 --mode diff --auto-align --auto-scan --tokens tailwind
+# Open a pair in the app
+parity open ./card.png http://localhost:3000 --mode diff --auto-align
 ```
 
 ---
@@ -139,40 +132,31 @@ Drop Parity into any macOS CI workflow with the built-in composite action ([acti
 
 ---
 
-## Feature Highlights
+## In the app
 
-### 120Hz GPU Viewport &amp; Modes
-- **Split Curtain (`1`, `H`)** — vertical or horizontal divider with trackpad haptics at 50% and zero-lag Metal rendering.
-- **Onion-Skin (`2`) &amp; Flicker (`F`)** — Alpha &amp; Difference blending plus timed A↔B blink with a contextual on-canvas opacity/Hz HUD.
-- **Perceptual Diff Heatmap (`3`)** — exact D65 CIE L\*a\*b\* ΔE GPU shader calibrated for both Dark and Light Mode with an inline `0 → 60` ΔE legend bar.
-- **Side-by-Side Sync (`4`)** — synchronized pan &amp; cursor-anchored zoom up to 16× with nearest-neighbor pixel rendering.
-- **Color-Blindness Simulation (CVD)** — real-time Metal Protanopia, Deuteranopia, Tritanopia, and Achromatopsia filters + configurable **Canvas Backdrop** (`Auto`, `Dark`, `Light`, `Checker`).
+| View | What it is for |
+|---|---|
+| **Differences** `1` | The build. What matches has faded, or switch to a heat map |
+| **Split** `2` | Design and build in one picture with a line to drag |
+| **Overlay** `3` | One on top of the other: blend, subtract or blink |
+| **Side by side** `4` | Both at one size, zoomed and moved together |
+| **Motion** `5` | Frame by frame, with a ruler that shows when both are furthest apart |
 
-### Precision Inspection &amp; Automatic Analysis
-- **Auto-Scan Defects (`⇧⌘A`)** — multi-threaded connected-component clustering over CIE Lab ΔE with ranked defect cards and inline cropped A/B previews.
-- **Design Token Mapper (`--tokens`)** — ships the full **244-color Tailwind palette** and parses **CSS custom properties (`globals.css` with `#hex`, `rgb()`, `hsl()`, `oklch()`)**, W3C DTCG (`$value`), Style Dictionary (`value`), nested Tailwind JSON, or flat JSON.
-- **Figma URL Import, Live Window Thumbnails &amp; Clean Simulator Capture** — paste any `figma.com/design/...?node-id=...` link with `⌘R` refresh, pick open windows with live visual thumbnails, capture clean bezel-free iOS Simulator screens via `xcrun simctl`, enter custom `W×H` viewports, and fine-tune custom crop edges.
-- **WCAG 2.1 + APCA W3 Contrast &amp; Corner Radius Detection** — automatically measures foreground/background contrast drops (both WCAG ratio and polarity-aware APCA `Lc`) plus rounded-rect radius drift.
-- **Offline Multi-Language Apple Vision OCR Diff** — non-blocking background text diffing with automatic language detection inside defect regions.
-- **Ignore Masks (`G`) &amp; Antialiasing Filter** — exclude dynamic regions (clocks, cursors, banners) and suppress 1px subpixel font fringes.
-- **Spatial Auto-Align (`⇧⌘G`)**, **Pixel Caliper (`M`)** with `Shift` axis-lock, and **8× Pixel Loupe (`Z`)**.
+- **Sources:** pictures, videos, animated GIF and WebP, web pages and local HTML at a chosen screen size, Figma frames by link, the iOS Simulator, and live windows. Changed files reload by themselves.
+- **Tools:** loupe, measuring, notes on a place, and areas that are not checked, such as a clock.
+- **Adjust:** line up the pictures, crop window frames or by hand, skip smoothed edges, simulate color vision deficiencies, and read color names from Tailwind, CSS or W3C design token files.
+- **Files:** a comparison is one `.parity` file with both pictures inside. Pictures, videos, GIFs and a folder with every file can be saved as well.
 
-### 120Hz Motion &amp; Spring Scrubber
-- Dual synchronized tracks from live `ScreenCaptureKit` recording (`R`), `.mp4`/`.mov` videos (`AVAssetReader` up to 120fps), or animated GIF/WebP.
-- Per-frame divergence sparkline, **Peak** overshoot jump, **In/Out** loop markers (`I`/`O`/`L`), **Sync Start** (`⇧⌘M`) motion-onset alignment, and **Animated GIF / MP4 Export**.
-
-### Studio Workflow &amp; Deep Links
-- **Full Undo / Redo (`⌘Z` / `⇧⌘Z`)**, **Multi-Window (`⌘N`)**, self-contained **`.parity` Sessions** with embedded PNGs, **Recent Sessions**, **Live File Watcher**, and interactive **Parity Playbook (`⌘/`)**.
-- **Deep Links (`parity://`)** for launching comparisons directly from scripts, CI logs, or Raycast:
+Scripts can open a comparison directly:
 
 ```bash
 open "parity://demo"
-open "parity://compare?a=/path/to/ref.png&b=http://localhost:3000&mode=diff&autoAlign=1&autoScan=1&tokens=tailwind"
+open "parity://compare?a=/path/to/design.png&b=http://localhost:3000&mode=diff&autoAlign=1&tokens=tailwind"
 ```
 
 ---
 
-## Sample AI Diff Prompt
+## Sample command line report
 
 ```markdown
 # Parity Visual Diff Report
@@ -220,26 +204,24 @@ parity demo  [--out <dir>] [--tokens <file|tailwind>] [--format <fmt>]
 
 ---
 
-## Keyboard Shortcuts
+## Keyboard
 
-| Shortcut | Action |
+| Keys | Action |
 |---|---|
-| `1` / `2` / `3` / `4` | Split Curtain / Onion-Skin / Diff Heatmap / Side-by-Side |
-| `F` / `H` | Toggle Flicker (A↔B) / Toggle Vertical–Horizontal Split |
-| `Z` / `M` / `A` / `G` | 8× Pixel Loupe / Pixel Caliper / Annotate Box / Ignore Mask (`Esc` exits) |
-| `X` / `V` | Swap A ↔ B / Show or hide overlays |
-| `0` / `⌘=` / `⌘-` / Double-click | Reset fit / Zoom In–Out / Toggle 2.5× cursor zoom |
-| `Arrows` (`⇧` ×10) | Nudge Build B alignment by 1 px (or 10 px) |
-| `⌘Z` / `⇧⌘Z` | Undo / Redo studio edit |
-| `⇧⌘A` / `⇧⌘G` | Auto-Scan visual defects / Spatial Auto-Align Build B |
-| `⌘N` / `⌘O` / `⇧⌘O` | New Window / Choose Reference A / Choose Build B |
-| `⌘V` / `⇧⌘V` | Paste clipboard image or URL into Reference A / Build B |
-| `Space` / `,` / `.` | Play–Pause / Step `-1` / `+1` frame |
-| `I` / `O` / `L` / `R` / `⇧⌘M` | Loop In / Out / Clear / Record Live Motion / Sync Motion Start |
-| `⌘E` / `⇧⌘E` | Copy AI Diff Prompt / Export Full Bundle + `report.html` |
-| `⌘S` / `⌥⌘C` | Save rendered PNG / Copy rendered image to clipboard |
-| `⇧⌘S` / `⌥⌘O` | Save `.parity` Session / Open `.parity` Session |
-| `⌥⌘I` / `⇧⌘L` / `⌘/` | Toggle Inspector / Toggle Light–Dark Mode / Open Parity Playbook |
+| Hold `Space` | See the design |
+| `1` to `5` | Change the view |
+| `↑` `↓` / `I` | Previous, next difference / Ignore it |
+| `Z` / `M` / `N` / `G` | Loupe / Measure / Note / Skip an area |
+| `0` / `⌘=` / `⌘-` | Whole picture / Zoom in / Zoom out |
+| `X` / `H` | Swap design and build / Turn the split line |
+| `P` / `←` `→` / `R` | Play / One frame / Record live windows |
+| `⌥` arrows / `⇧⌘G` | Move the build / Line up the pictures |
+| `⌘O` / `⇧⌘O` | Choose the design / Choose the build |
+| `⌥⌘V` / `⇧⌥⌘V` | Paste as design / Paste as build |
+| `⌘R` / `⌥⌘R` | Reload the build / Reload the design |
+| `⌘E` / `⇧⌘E` | Copy fixes for a coding agent / Send a report |
+| `⌘S` / `⌥⌘O` | Save / Open a comparison |
+| `⌥⌘E` / `⌘?` | Visual or Engineer / Help |
 
 ---
 
