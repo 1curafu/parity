@@ -327,7 +327,7 @@ public enum AIPromptExporter {
                     "driver": [
                         "name": "Parity",
                         "informationUri": "https://github.com/1curafu/parity",
-                        "version": "1.0.0" // x-release-please-version
+                        "version": "1.1.0" // x-release-please-version
                     ]
                 ],
                 "results": resultsArray
