@@ -335,9 +335,11 @@ enum AppVerificationRunner {
 
         // Settings
         guard let window = await openSettings() else { return check(false, "Settings open") }
-        // macOS keeps a window inside the free part of the screen, which is small on a build machine.
-        let room = window.screen?.visibleFrame.height ?? .infinity
-        check(abs(window.frame.height - min(SettingsView.size.height, room)) < 1, "Settings have their full height: \(window.frame.size), room for \(room)")
+        // On a small screen macOS makes the window fit, and leaves room for a title bar although it is hidden.
+        // A build machine has 684 points, less than the settings and the bar need together.
+        let bar = window.frame.height - window.contentLayoutRect.height
+        let room = (window.screen?.visibleFrame.height ?? .infinity) - bar
+        check(abs(window.frame.height - min(SettingsView.size.height, room)) < 1, "Settings have their full height: \(window.frame.size), room for \(room), title bar \(bar)")
         for page in SettingsPage.allCases {
             SettingsPlace.shared.page = page
             await pause(0.5)
