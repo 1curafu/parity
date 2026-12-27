@@ -335,7 +335,9 @@ enum AppVerificationRunner {
 
         // Settings
         guard let window = await openSettings() else { return check(false, "Settings open") }
-        check(abs(window.frame.height - SettingsView.size.height) < 1, "Settings have their full height: \(window.frame.size)")
+        // macOS keeps a window inside the free part of the screen, which is small on a build machine.
+        let room = window.screen?.visibleFrame.height ?? .infinity
+        check(abs(window.frame.height - min(SettingsView.size.height, room)) < 1, "Settings have their full height: \(window.frame.size), room for \(room)")
         for page in SettingsPage.allCases {
             SettingsPlace.shared.page = page
             await pause(0.5)
