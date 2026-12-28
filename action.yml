@@ -106,7 +106,7 @@ runs:
 
     - name: Cache compiled parity CLI binary
       if: inputs.parity-bin == ''
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ${{ github.action_path }}/.build/release/parity
         key: parity-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Package.swift', 'Sources/ParityCore/**/*.swift', 'Sources/ParityCLI/**/*.swift') }}
